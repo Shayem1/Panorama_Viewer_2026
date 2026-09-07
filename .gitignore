@@ -1,0 +1,23 @@
+# local-only / personal data — never commit
+.playwright-mcp/
+Further_instructions.md
+*.jpg
+/webroot/pano
+
+# vendored Hugin install (large, re-downloadable — see README)
+/vendor/hugin/
+
+# stale benchmark/research data kept locally only
+plan/.bench_old/
+research/*.log
+research/*.png
+research/dev/*.log
+research/dev/*.tsv
+research/dev/*.txt
+research/smoke_shots/
+research/probe_watch_tmp/
+
+# generated / downloaded
+__pycache__/
+*.pyc
+node_modules/
