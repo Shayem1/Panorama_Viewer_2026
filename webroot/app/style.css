@@ -1,0 +1,9 @@
+html, body { margin: 0; padding: 0; height: 100%; background: #000; overflow: hidden; }
+#pano { position: absolute; inset: 0; width: 100vw; height: 100vh; touch-action: none; }
+canvas { display: block; }
+#loading {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  color: #fff; font-family: system-ui, sans-serif; font-size: 14px; letter-spacing: .06em;
+  opacity: .85; transition: opacity .3s ease; pointer-events: none; white-space: nowrap;
+}
+#loading.hidden { opacity: 0; }

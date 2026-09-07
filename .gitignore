@@ -1,0 +1,14 @@
+# generated tiler output — one folder per panorama, rebuilt from source images
+/webroot/pano
+
+# personal / local data — never commit
+*.jpg
+.env
+.env.*
+
+# vendored Hugin install (large, re-downloadable — see README)
+/vendor/hugin/
+
+__pycache__/
+*.pyc
+node_modules/
