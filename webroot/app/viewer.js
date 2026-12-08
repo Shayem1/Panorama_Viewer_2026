@@ -22,6 +22,53 @@
     console.error('[panoviewer]', msg);
   }
 
+  /* Request watchdog (owner round 22, 2026-12-08).
+     marzipano 0.10.2 has NO per-request timeout: the ImageUrlSource `timeout` option
+     is not implemented in this version, and the library's retry loop only re-tries a
+     tile after the browser reports an error. On a real-world link a dropped packet
+     can leave an image request hanging with no completion and no error - the tile's
+     load record then stays pending forever and that tile shows only its coarse blurry
+     fallback, never sharpening. Witnessed on the live site: silently dropped first
+     attempts froze 10 of 10 deep-zoom tiles for 120s and longer.
+     This wrapper gives every tile image attempt its own deadline. On expiry it aborts
+     that attempt exactly like the library's own cancel path (clear the image, settle
+     its callback with an error), so the retry loop fires a fresh attempt. A lost
+     request costs one timeout instead of the tile. */
+  var LOAD_TIMEOUT_MS = 12000;
+  function timedSource(base) {
+    var timed = {
+      loadAsset: function (stage, tile, done) {
+        var guardedStage = {
+          loadImage: function (url, rect, cb) {
+            var settled = false;
+            var cancelAttempt = null;
+            var settle = function () {
+              settled = true;
+              clearTimeout(timer);
+              return cb.apply(null, arguments);
+            };
+            var timer = setTimeout(function () {
+              if (!settled && typeof cancelAttempt === 'function') {
+                cancelAttempt(new Error('tile load timeout'));
+              }
+            }, LOAD_TIMEOUT_MS);
+            cancelAttempt = stage.loadImage(url, rect, settle);
+            return cancelAttempt;
+          }
+        };
+        return base.loadAsset(guardedStage, tile, done);
+      }
+    };
+    // Keep the underlying source's event surface (on/off/emit/listener methods).
+    var events = ['on', 'off', 'emit', 'addEventListener', 'removeEventListener', 'removeAllListeners'];
+    for (var i = 0; i < events.length; i++) {
+      if (typeof base[events[i]] === 'function') {
+        timed[events[i]] = base[events[i]].bind(base);
+      }
+    }
+    return timed;
+  }
+
   fetch('pano.json', { cache: 'no-store' })
     .then(function (r) { if (!r.ok) throw new Error('pano.json -> HTTP ' + r.status); return r.json(); })
     .then(bootstrap)
@@ -38,13 +85,14 @@
     }));
 
     // --- source: z=0 tiles come from the preview strip; z>=1 from tile files ---
-    var source = Marzipano.ImageUrlSource.fromString('tiles/z{z}/{f}{y}_{x}.jpg', {
+    // Round 22: the old `timeout: 30000` option is gone - 0.10.2 ignores it; the
+    // timedSource wrapper above is what actually enforces a per-attempt deadline.
+    var source = timedSource(Marzipano.ImageUrlSource.fromString('tiles/z{z}/{f}{y}_{x}.jpg', {
       cubeMapPreviewUrl: 'preview.jpg',
       cubeMapPreviewFaceOrder: meta.previewFaceOrder || 'bdflru',
       concurrency: 12,          // "load in packs": raise from default 4
-      timeout: 30000,
       retryDelay: 500
-    });
+    }));
 
     // --- view + limiter: max zoom = 1 source px per device px; pitch clamped +-90deg ---
     var initParams = {
@@ -68,7 +116,17 @@
     syncStageSize();
     window.addEventListener('resize', syncStageSize);
 
-    var scene = viewer.createScene({ source: source, geometry: geometry, view: view, pinFirstLevel: true });
+    // Round 22: bound the GPU texture cushion. The default previouslyVisible cache
+    // holds 512 decoded tile textures (a few hundred MB on phone GPUs); phones evict
+    // under that pressure, which amplifies deep-zoom re-load churn. 128 keeps a
+    // re-pan cushion that fits comfortably under mobile GPU memory budgets.
+    var scene = viewer.createScene({
+      source: source,
+      geometry: geometry,
+      view: view,
+      pinFirstLevel: true,
+      textureStoreOpts: { previouslyVisibleCacheSize: 128 }
+    });
     scene.switchTo();   // REQUIRED - createScene does not switch to the new scene
 
     // --- hide loading overlay once first frames are on screen (progressive stage) ---
