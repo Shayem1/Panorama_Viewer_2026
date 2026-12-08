@@ -1,10 +1,10 @@
-# Panoviewer
+# Panoviewer — v1.0.0-alpha
 
 A local-first web viewer for **huge equirectangular panoramas** (tested to 50,956×25,478 px, ~1.3 GPixel; designed with headroom for 100k×50k). A Python tiler reprojects the source into a Marzipano cube-face tile pyramid (pure-Pillow engine by default, optional fast Hugin/nona engine); a small static web app renders it interactively on desktop and phones. The output is plain files under `webroot/` — deployable to Cloudflare Pages (or any static host) as-is, no build step.
 
 Status: functional alpha. All scripts work end-to-end; not yet release-hardened.
 
-> Branches: this branch (`main`) is the release subset: the tiler scripts, the publish pipeline, the viewer app and the tests. The `dev` branch carries the full development tree (plan docs, research tooling, dev probes). Tags: `v1.1.0` / `v1.1.0-dev`.
+> Branches: this branch (`dev`) carries the full development tree (tests, plan docs, research tooling). The `main` branch is a barebones subset with only what's needed to run the program. Tags: `v1.0.0-alpha-dev` / `v1.0.0-alpha`.
 
 ## Requirements
 
@@ -94,22 +94,27 @@ Threaded static server over `webroot/` (so tile requests load **in parallel pack
 webroot/            static site root (deploy this folder)
   app/              shared viewer: index stub assets, viewer.js, style.css, lib/marzipano.js
   pano/<id>/        one folder per panorama (generated; git-ignored — index.html, pano.json, preview.jpg, tiles/)
-scripts/            tile_pano.py, publish_prep.py, serve.py, check_layout.py, smoke_serve.py,
-                    publish_specs/sunset-2165.json, and the pano_tiler package:
-  pano_tiler/       geometry.py, reproject.py, engine.py, hugin_engine.py, stamp.py
-tests/              unittest suite (56 tests) — python -m unittest discover tests
+scripts/            tile_pano.py, serve.py, check_layout.py, smoke_serve.py, vendor_marzipano.py,
+                    probe_*.py dev probes, and the pano_tiler package:
+  pano_tiler/       geometry.py, reproject.py, engine.py, hugin_engine.py
+tests/              unittest suite (51 tests) — python -m unittest discover tests
+plan/               design spec + build log + decisions.md decision log
+research/           dev tools & evidence: node_modules/ (pannellum+marzipano via install_libs.bat),
+                    seam/pole analysis (check_seams.py), headless render checks, Hugin/nona comparison
+                    scripts, browser-verification shots, dev/ probe scripts + local logs
 vendor/hugin/       vendored Hugin/nona install — required for `--engine hugin` (not committed; see above)
 ```
 
 ## Verification commands
 
 ```
-python -m unittest discover tests            # 56 unit/integration tests
+python -m unittest discover tests            # 51 unit/integration tests
 python scripts\check_layout.py webroot\pano\<id>   # per-level file count/name checks
 python scripts\smoke_serve.py                # server smoke test (self-terminating)
+python research\check_seams.py               # objective seam/pole continuity analysis (needs serve.py running or start its own)
 ```
 
-Full end-to-end gates were run against all three samples: rendering, first-paint-from-preview-strip, zero failed tile requests, max-zoom density ≈ 1 source px/device px, parallel-pack loading, seam/pole continuity, and phone-viewport touch (swipe/pinch + deep-link write-back). Measured values are recorded in the dev branch (plan/decisions.md).
+Full end-to-end gates were run against all three samples: rendering, first-paint-from-preview-strip, zero failed tile requests, max-zoom density ≈ 1 source px/device px, parallel-pack loading, seam/pole continuity, and phone-viewport touch (swipe/pinch + deep-link write-back). See `plan/decisions.md` for measured values.
 
 ## Adding a new panorama
 
@@ -124,9 +129,8 @@ python scripts\publish_prep.py SRC.jpg --spec scripts\publish_specs\sunset-2165.
 python scripts\tile_pano.py processed.jpg --engine hugin --watermark --spec scripts\publish_specs\sunset-2165.json
 ```
 
-`publish_prep` reads a lat/lon region spec JSON: privacy regions are blurred hard, distant
-regions drop to the detail public satellite imagery already shows, and the joins between
-regions are blended so no seam shows. `--watermark` then stamps every tile and every preview
+`publish_prep` reads a lat/lon region spec JSON: privacy regions are blurred hard, everything outside them keeps the
+original photo detail, and the join is blended so no seam shows. `--watermark` then stamps every tile and every preview
 band: the `SKYWORKSDOMAIN` ownership mark by default, and the region's own `stampText`
 (for example `BLURRED FOR PRIVACY`) inside regions that name one. Region lat/lon coordinates
 match the viewer's `?yaw=&pitch=` deep links, so you can name regions straight from the
