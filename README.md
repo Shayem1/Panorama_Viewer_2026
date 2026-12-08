@@ -84,7 +84,7 @@ Threaded static server over `webroot/` (so tile requests load **in parallel pack
 
 ## Viewing — `webroot/app/`
 
-- `viewer.js` — fetches sibling `pano.json`, builds a Marzipano `CubeGeometry` + `ImageUrlSource` (concurrency 12, FOV-driven tile search), and a `RectilinearView` limited so **max zoom ≈ 1 source px per device pixel** (`limit.traditional(topFacePx, 75°, 120°)` — the floor adapts to screen height and `devicePixelRatio`; e.g. ~8.5° fov on desktop 1080p, ~17.6° on a dpr-3 phone for the largest sample).
+- `viewer.js` — fetches sibling `pano.json`, builds a Marzipano `CubeGeometry` + `ImageUrlSource` (concurrency 12, FOV-driven tile search), and a `RectilinearView` limited by the owner zoom law (2026-12-09): the view's vertical FOV is clamped to **12.5°–90°**, and the on-screen zoom % is `50° / fov × 100` — fov 50° = 100%, zoom-in caps at 400% (fov 12.5°). Wheel, buttons and pinch all honour the same limits on every device. (The earlier density cap `limit.traditional(topFacePx, 75°, 120°)` was retired: its floor moved with each device's pixel count, so a stated zoom % meant different things on different screens.) Opening with no parameters lands on the owner default view `?yaw=154.81&pitch=-3.04&fov=20`; the on-screen controls (zoom buttons + live counter, Home, full screen, info panel) are built by `viewer.js` itself — the stub page stays pipeline-generated. Wheel zoom anchors at the cursor: whatever is under the pointer stays under it while zooming.
 - `lib/marzipano.js` — vendored Marzipano (Apache-2.0); re-vendor with `python scripts\vendor_marzipano.py` after updating `research/node_modules`.
 - Tile loading is pack-based: up to 12 requests in flight, coarse-to-fine progressive compositing; on the largest sample a typical view loads ~44–100 of the 8,184 tiles.
 
@@ -114,7 +114,7 @@ python scripts\smoke_serve.py                # server smoke test (self-terminati
 python research\check_seams.py               # objective seam/pole continuity analysis (needs serve.py running or start its own)
 ```
 
-Full end-to-end gates were run against all three samples: rendering, first-paint-from-preview-strip, zero failed tile requests, max-zoom density ≈ 1 source px/device px, parallel-pack loading, seam/pole continuity, and phone-viewport touch (swipe/pinch + deep-link write-back). See `plan/decisions.md` for measured values.
+Full end-to-end gates were run against all three samples: rendering, first-paint-from-preview-strip, zero failed tile requests, the zoom-law clamp (fov 12.5°–90° with the 400% cap on every device), parallel-pack loading, seam/pole continuity, and phone-viewport touch (swipe/pinch + deep-link write-back). See `plan/decisions.md` for measured values.
 
 ## Adding a new panorama
 
