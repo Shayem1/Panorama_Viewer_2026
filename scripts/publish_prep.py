@@ -64,9 +64,36 @@ def parse_spec(path):
 
 
 def _row_span(region, height):
+    """The rows a region covers, half-open [y0, y1). Both edges floor-round: a floor/ceil
+    mix makes neighbours overlap by 1 row wherever a boundary latitude lands on a
+    fractional row (every real master does), and that overlap closes every join window
+    (tests.test_publish_prep.TestRowSpanTiling). Each boundary row goes to the region
+    holding its centre latitude."""
     y0 = int(math.floor((90.0 - region['latTo']) / 180.0 * height))
-    y1 = int(math.ceil((90.0 - region['latFrom']) / 180.0 * height))
+    y1 = int(math.floor((90.0 - region['latFrom']) / 180.0 * height))
     return max(0, y0), min(height, y1)
+
+
+def join_windows(spans, height):
+    """Per-span (ov_up, ov_down) join-window rows, given spans in row order
+    (north->south). An inner join opens symmetrically only when the neighbours touch
+    exactly (gap rows in between stay untouched). The outermost spans additionally fade
+    into untouched rows at their open ends."""
+    wins = []
+    n = len(spans)
+    for k in range(n):
+        y0, y1 = spans[k]
+        ov_up = ov_down = 0
+        if k > 0 and spans[k - 1][1] == y0:  # touching neighbour above
+            ov_up = min(BLEND_CAP, (y1 - y0) // 8, (y0 - spans[k - 1][0]) // 8, y0)
+        if k + 1 < n and spans[k + 1][0] == y1:
+            ov_down = min(BLEND_CAP, (y1 - y0) // 8, (spans[k + 1][1] - y1) // 8, height - y1)
+        if k == 0 and y0 > 0:
+            ov_up = max(ov_up, min(BLEND_CAP, (y1 - y0) // 8, y0))
+        if k == n - 1 and y1 < height:
+            ov_down = max(ov_down, min(BLEND_CAP, (y1 - y0) // 8, height - y1))
+        wins.append((ov_up, ov_down))
+    return wins
 
 
 def _col_span(region, width):
@@ -108,18 +135,8 @@ def process_master(src_path, spec_path, out_path, quality=92):
     order = sorted(range(len(regions)), key=lambda i: _row_span(regions[i], h)[0])
     spans = [_row_span(regions[i], h) for i in order]
     exts = []
-    for k in range(len(order)):
-        i = order[k]
+    for k, (ov_up, ov_down) in enumerate(join_windows(spans, h)):
         y0, y1 = spans[k]
-        ov_up = ov_down = 0
-        if k > 0 and spans[k - 1][1] == y0:  # touching neighbour above
-            ov_up = min(BLEND_CAP, (y1 - y0) // 8, (y0 - spans[k - 1][0]) // 8, y0)
-        if k + 1 < len(spans) and spans[k + 1][0] == y1:
-            ov_down = min(BLEND_CAP, (y1 - y0) // 8, (spans[k + 1][1] - y1) // 8, h - y1)
-        if k == 0 and y0 > 0:
-            ov_up = max(ov_up, min(BLEND_CAP, (y1 - y0) // 8, y0))
-        if k == len(spans) - 1 and y1 < h:
-            ov_down = max(ov_down, min(BLEND_CAP, (y1 - y0) // 8, h - y1))
         exts.append((max(0, y0 - ov_up), min(h, y1 + ov_down), ov_up, ov_down))
 
     blocks = []
