@@ -51,10 +51,17 @@ def main(argv=None):
     # hugin: nona child at top level + face downsample chain (~12x faster but the
     #        child holds the whole decoded source in RAM; needs vendor/hugin/).
     ap.add_argument("--engine", choices=["python", "hugin"], default="python")
+    # Publish stamps: every tile + preview band gets the ownership mark; regions that
+    # name a stampText (the privacy zone from the publish spec) read their label instead.
+    ap.add_argument("--watermark", action="store_true")
+    ap.add_argument("--spec", default=None)
     args = ap.parse_args(argv)
+    if args.watermark and not args.spec:
+        print("error: --watermark needs --spec (the publish region spec)")
+        sys.exit(2)
 
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from pano_tiler import engine
+    from pano_tiler import engine, stamp
     if args.engine == 'hugin':
         from pano_tiler import hugin_engine
         if not hugin_engine.find_nona():
@@ -67,6 +74,11 @@ def main(argv=None):
     t0 = time.time()
     meta = writer(args.src, args.out, args.pano_id)
     dt = time.time() - t0
+    stamped = 0
+    if args.watermark:
+        import publish_prep
+        regions = publish_prep.parse_spec(args.spec)
+        stamped = stamp.stamp_tiles(os.path.join(args.out, meta['id']), regions, meta['faces'])
     n_files = 0
     root = os.path.join(args.out, meta['id'])
     for dirpath, _, files in os.walk(root):
@@ -74,9 +86,9 @@ def main(argv=None):
     # write_pano reports an EWSet-reset-aware peak; the raw probe would read a
     # post-eviction value on this Windows build (see engine._sample_peak_mb).
     peak = meta.get('peakRSS_MB') or _peak_rss_mb()
-    print("pano=%s face=%dx%d levels=%d tilePx=%d files=%d elapsed=%.1fs peakRSS_MB=%.0f"
+    print("pano=%s face=%dx%d levels=%d tilePx=%d files=%d stamped=%d elapsed=%.1fs peakRSS_MB=%.0f"
           % (meta['id'], meta['src']['width'], meta['src']['height'],
-             len(meta['levels']), meta['tilePx'], n_files, dt, peak))
+             len(meta['levels']), meta['tilePx'], n_files, stamped, dt, peak))
 
 
 if __name__ == "__main__":
