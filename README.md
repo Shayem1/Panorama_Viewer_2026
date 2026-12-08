@@ -97,7 +97,7 @@ webroot/            static site root (deploy this folder)
 scripts/            tile_pano.py, serve.py, check_layout.py, smoke_serve.py, vendor_marzipano.py,
                     probe_*.py dev probes, and the pano_tiler package:
   pano_tiler/       geometry.py, reproject.py, engine.py, hugin_engine.py
-tests/              unittest suite (31 tests) — python -m unittest discover tests
+tests/              unittest suite (51 tests) — python -m unittest discover tests
 plan/               design spec + build log + decisions.md decision log
 research/           dev tools & evidence: node_modules/ (pannellum+marzipano via install_libs.bat),
                     seam/pole analysis (check_seams.py), headless render checks, Hugin/nona comparison
@@ -108,7 +108,7 @@ vendor/hugin/       vendored Hugin/nona install — required for `--engine hugin
 ## Verification commands
 
 ```
-python -m unittest discover tests            # 31 unit/integration tests
+python -m unittest discover tests            # 51 unit/integration tests
 python scripts\check_layout.py webroot\pano\<id>   # per-level file count/name checks
 python scripts\smoke_serve.py                # server smoke test (self-terminating)
 python research\check_seams.py               # objective seam/pole continuity analysis (needs serve.py running or start its own)
@@ -119,6 +119,24 @@ Full end-to-end gates were run against all three samples: rendering, first-paint
 ## Adding a new panorama
 
 Drop any equirectangular RGB JPEG in place, run the tiler with its path, refresh `serve.py`'s output or restart it — the new `/pano/<slug>/` page appears automatically (no registry or build step). Sources should be 2:1 equirectangular; larger sources take proportionally longer but use roughly constant memory.
+
+## Publishing a panorama (privacy blur + watermarks)
+
+Two commands prepare a panorama for public web display:
+
+```bat
+python scripts\publish_prep.py SRC.jpg --spec scripts\publish_specs\glenfield-sunset.json --out processed.jpg
+python scripts\tile_pano.py processed.jpg --engine hugin --watermark --spec scripts\publish_specs\glenfield-sunset.json
+```
+
+`publish_prep` reads a lat/lon region spec JSON: privacy regions are blurred hard, distant
+regions drop to the detail public satellite imagery already shows, and the joins between
+regions are blended so no seam shows. `--watermark` then stamps every tile and every preview
+band: the `SKYWORKSDOMAIN` ownership mark by default, and the region's own `stampText`
+(for example `BLURRED FOR PRIVACY`) inside regions that name one. Region lat/lon coordinates
+match the viewer's `?yaw=&pitch=` deep links, so you can name regions straight from the
+viewer's own view. The stamp text is chosen per tile by the tile's centre position, at every
+zoom level.
 
 ## Deployment note
 
