@@ -119,16 +119,13 @@ class TestPublishPrep(unittest.TestCase):
     def test_shipped_sunset_2165_spec_parses(self):
         regions = pp.parse_spec(os.path.join(os.path.dirname(__file__), '..', 'scripts',
                                              'publish_specs', 'sunset-2165.json'))
-        self.assertEqual(len(regions), 3)
-        # Owner crop-review sign-off 2026-12-08 (Task 6): the ladder 96/12/12 - 24x left
-        # houses recognizable near the flight; 96x makes them tone patches.
+        # Owner ruling 2026-12-08 (round 20): only the privacy zone is blurred; everything
+        # north of lat -35 stays as the original photograph. The old 96/12/12 ladder is
+        # retired - distant detail cannot reveal anything private at these distances.
+        self.assertEqual(len(regions), 1)
         self.assertEqual((regions[0]['latFrom'], regions[0]['latTo'], regions[0]['blurFactor']),
                          (-90, -35, 96))
         self.assertEqual(regions[0]['stampText'], 'BLURRED FOR PRIVACY')
-        self.assertEqual((regions[1]['latFrom'], regions[1]['latTo'], regions[1]['blurFactor']),
-                         (-35, -18, 12))
-        self.assertEqual((regions[2]['latFrom'], regions[2]['latTo'], regions[2]['blurFactor']),
-                         (-18, 90, 12))
 
 
 class TestRowSpanTiling(unittest.TestCase):
