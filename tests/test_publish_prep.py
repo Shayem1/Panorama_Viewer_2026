@@ -62,7 +62,7 @@ class TestPublishPrep(unittest.TestCase):
     def test_privacy_band_blur(self):
         """Deep-inside band of a [-90,-35] privacy region loses its local detail (shipped spec)."""
         spec_path = os.path.join(os.path.dirname(__file__), '..', 'scripts',
-                                 'publish_specs', 'glenfield-sunset.json')
+                                 'publish_specs', 'sunset-2165.json')
         src = _synth_master(os.path.join(self._tmp.name, 'm2.jpg'))
         out_path = os.path.join(self._tmp.name, 'out2.jpg')
         pp.process_master(src, spec_path, out_path)
@@ -115,9 +115,9 @@ class TestPublishPrep(unittest.TestCase):
             with self.assertRaises(ValueError):
                 pp.parse_spec(spec_path)
 
-    def test_shipped_glenfield_spec_parses(self):
+    def test_shipped_sunset_2165_spec_parses(self):
         regions = pp.parse_spec(os.path.join(os.path.dirname(__file__), '..', 'scripts',
-                                             'publish_specs', 'glenfield-sunset.json'))
+                                             'publish_specs', 'sunset-2165.json'))
         self.assertEqual(len(regions), 3)
         # Owner crop-review sign-off 2026-12-08 (Task 6): the ladder 96/12/12 - 24x left
         # houses recognizable near the flight; 96x makes them tone patches.
