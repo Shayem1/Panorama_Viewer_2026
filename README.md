@@ -125,8 +125,8 @@ Drop any equirectangular RGB JPEG in place, run the tiler with its path, refresh
 Two commands prepare a panorama for public web display:
 
 ```bat
-python scripts\publish_prep.py SRC.jpg --spec scripts\publish_specs\glenfield-sunset.json --out processed.jpg
-python scripts\tile_pano.py processed.jpg --engine hugin --watermark --spec scripts\publish_specs\glenfield-sunset.json
+python scripts\publish_prep.py SRC.jpg --spec scripts\publish_specs\sunset-2165.json --out processed.jpg
+python scripts\tile_pano.py processed.jpg --engine hugin --watermark --spec scripts\publish_specs\sunset-2165.json
 ```
 
 `publish_prep` reads a lat/lon region spec JSON: privacy regions are blurred hard, distant

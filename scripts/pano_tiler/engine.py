@@ -341,10 +341,11 @@ def write_outputs(base, pano_id, src_file, W, H, levels, engine_name, peak=None)
     with open(os.path.join(base, 'pano.json'), 'w', encoding='utf-8') as fh:
         json.dump(meta, fh, indent=2)
 
-    html = ('<!doctype html>\n<html><head><meta charset="utf-8">\n'
+    html = ('<!doctype html>\n<html lang="en"><head><meta charset="utf-8">\n'
             '<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">\n'
             '<title>%s</title>\n<link rel="stylesheet" href="../../app/style.css">\n'
-            '</head><body>\n<div id="pano"></div>\n<div id="loading">Loading panorama&#8230;</div>\n'
+            '</head><body>\n<main id="pano" aria-label="Panorama viewer">\n'
+            '<div id="loading">Loading panorama&#8230;</div>\n</main>\n'
             '<script src="../../app/lib/marzipano.js"></script>\n'
             '<script src="../../app/viewer.js"></script>\n</body></html>' % pano_id)
     with open(os.path.join(base, 'index.html'), 'w', encoding='utf-8') as fh:
