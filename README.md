@@ -129,9 +129,8 @@ python scripts\publish_prep.py SRC.jpg --spec scripts\publish_specs\sunset-2165.
 python scripts\tile_pano.py processed.jpg --engine hugin --watermark --spec scripts\publish_specs\sunset-2165.json
 ```
 
-`publish_prep` reads a lat/lon region spec JSON: privacy regions are blurred hard, distant
-regions drop to the detail public satellite imagery already shows, and the joins between
-regions are blended so no seam shows. `--watermark` then stamps every tile and every preview
+`publish_prep` reads a lat/lon region spec JSON: privacy regions are blurred hard, everything outside them keeps the
+original photo detail, and the join is blended so no seam shows. `--watermark` then stamps every tile and every preview
 band: the `SKYWORKSDOMAIN` ownership mark by default, and the region's own `stampText`
 (for example `BLURRED FOR PRIVACY`) inside regions that name one. Region lat/lon coordinates
 match the viewer's `?yaw=&pitch=` deep links, so you can name regions straight from the
