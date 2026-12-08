@@ -1,5 +1,5 @@
 /* Panoviewer shared viewer. Loads sibling pano.json, boots Marzipano scene.
-   Deep links (lon/lat of view center): ?yaw=<deg east +>&pitch=<deg north/up +>&fov=<deg>.
+   Deep links (lon/lat of view center): ?yaw=<deg east +>&pitch=<deg north/up+>&fov=<deg>.
    NOTE: marzipano's native pitch sign is inverted vs its own docs (positive = look DOWN),
    so we negate at both URL boundaries to keep the intuitive lon/lat contract. */
 (function () {
@@ -7,6 +7,24 @@
 
   var DEG = Math.PI / 180;
   function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+  /* Owner round 23 (2026-12-09): base view + zoom law.
+     BASE VIEW: opening the page with no parameters lands on the owner-picked
+     default view of the showcase. The Home button returns here too.
+     ZOOM LAW (owner's numbers): zoom% = 50 / fov(deg) * 100.
+     fov 50  = 100% (1x). fov 90 = the widest view (about 56%).
+     400% cap = fov 12.5. The same numbers hold on every device: the old
+     traditional() density cap (1 source px per device px) is retired because
+     its floor moved with each device's pixel count and made the counter mean
+     different things on different screens. */
+  var BASE_YAW = 154.81;    // URL degrees (east +)
+  var BASE_PITCH = -3.04;   // URL degrees (north/up +)
+  var BASE_FOV = 20;        // degrees, vertical field of view
+  var FOV_MIN = 12.5;       // fov at the 400% zoom cap
+  var FOV_MAX = 90;         // widest view
+  var ZOOM_UNIT_FOV = 50;   // the fov that reads as 100% zoom
+  var WHEEL_STEP = 1.15;    // fov ratio per wheel event
+  var BUTTON_STEP = 1.25;   // fov ratio per zoom button press
 
   var qs = new URLSearchParams(window.location.search);
   function qnum(name, dflt, lo, hi) {
@@ -94,23 +112,31 @@
       retryDelay: 500
     }));
 
-    // --- view + limiter: max zoom = 1 source px per device px; pitch clamped +-90deg ---
+    // --- view + limiter: base view per owner round 23; fov clamped 12.5..90 deg,
+    //     pitch clamped +-90 deg (see the ZOOM LAW block at the top of this file) ---
     var initParams = {
-      yaw: qnum('yaw', 0, -180, 180) * DEG,
-      pitch: -qnum('pitch', 0, -90, 90) * DEG,   // negate: URL pitch = lat (north +), marzipano native is inverted
-      fov: qnum('fov', 75, 20, 75) * DEG          // effective range [density floor, 75] (vfov cap in limiter)
+      yaw: qnum('yaw', BASE_YAW, -180, 180) * DEG,
+      pitch: -qnum('pitch', BASE_PITCH, -90, 90) * DEG,   // negate: URL pitch = lat (north +), marzipano native is inverted
+      fov: qnum('fov', BASE_FOV, FOV_MIN, FOV_MAX) * DEG
     };
-    var limiter = Marzipano.RectilinearView.limit.traditional(topLevel.size, 75 * DEG, 120 * DEG);
+    var vfovLimit = Marzipano.RectilinearView.limit.vfov(FOV_MIN * DEG, FOV_MAX * DEG);
+    var pitchLimit = Marzipano.RectilinearView.limit.pitch(-Math.PI / 2, Math.PI / 2);
+    var limiter = function (params) { return pitchLimit(vfovLimit(params)); };
     var view = new Marzipano.RectilinearView(initParams, limiter);
 
     // --- viewer + scene (stage starts size 0 -> set it explicitly) ---
-    var viewer = new Marzipano.Viewer(container, { stage: { progressive: true } });
+    // controls.scrollZoom:false retires the library's wheel zoom (it always zooms
+    // about the stage centre). The anchored wheel handler below replaces it.
+    var viewer = new Marzipano.Viewer(container, {
+      stage: { progressive: true },
+      controls: { scrollZoom: false }
+    });
     function syncStageSize() {
       var w = container.clientWidth || window.innerWidth;
       var h = container.clientHeight || window.innerHeight;
       viewer.stage().setSize({ width: w, height: h });
-      // View keeps its own aspect; feed it so the resolution/hfov limiters (which
-      // need real width/height) actually constrain max zoom to ~1 src px/device px.
+      // View keeps its own aspect; feed it so the projection math matches the
+      // stage (screenToCoordinates anchoring below uses these dimensions).
       view.setSize({ width: w, height: h });
     }
     syncStageSize();
@@ -136,10 +162,223 @@
     }
     setTimeout(hideLoading, 1200);   // preview strip renders immediately; do not block on tiles
 
+    // --- anchored zoom (owner round 23): the content under the pointer stays
+    //     under the pointer while the view zooms. The library's own wheel zoom
+    //     is disabled above; pinch keeps the library behaviour (clamped by the
+    //     same limiter, so the 400% cap applies on touch devices too). ---
+    function zoomAt(clientX, clientY, factor) {
+      var rect = container.getBoundingClientRect();
+      var sx = clientX - rect.left;
+      var sy = clientY - rect.top;
+      var before = view.screenToCoordinates({ x: sx, y: sy });
+      var p = view.parameters();
+      var target = clamp(p.fov * factor, FOV_MIN * DEG, FOV_MAX * DEG);
+      if (target === p.fov) return;
+      view.setFov(target);
+      // With the new fov, whatever now sits under the pointer has drifted off
+      // `before`; shift the centre by exactly that drift to pin the content.
+      var after = view.screenToCoordinates({ x: sx, y: sy });
+      view.offsetYaw(before.yaw - after.yaw);
+      view.offsetPitch(before.pitch - after.pitch);
+    }
+    function zoomCentre(factor) {
+      var rect = container.getBoundingClientRect();
+      zoomAt(rect.left + rect.width / 2, rect.top + rect.height / 2, factor);
+    }
+    container.addEventListener('wheel', function (e) {
+      e.preventDefault();
+      // Wheel up = zoom in = smaller fov.
+      zoomAt(e.clientX, e.clientY, e.deltaY < 0 ? 1 / WHEEL_STEP : WHEEL_STEP);
+    }, { passive: false });
+
+    // --- zoom counter (owner round 23): zoom% = ZOOM_UNIT_FOV / fov(deg) * 100 ---
+    function zoomPct() {
+      return Math.round(ZOOM_UNIT_FOV * 100 / (view.parameters().fov / DEG));
+    }
+
+    // --- controls toolbar (owner round 23): built here because the pano stub
+    //     page is generated by the publish pipeline; only this script and
+    //     style.css are shared. Order: info, fullscreen, home, zoom out,
+    //     counter, zoom in. 44px targets, labels for readers, focus rings. ---
+    var reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    function svgIcon(inner) {
+      return '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false">' +
+        '<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+        inner + '</g></svg>';
+    }
+    function toolButton(label, iconHtml) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'pv-btn';
+      b.setAttribute('aria-label', label);
+      b.title = label;
+      b.innerHTML = iconHtml;
+      return b;
+    }
+
+    var bar = document.createElement('div');
+    bar.className = 'pv-bar';
+    bar.setAttribute('role', 'toolbar');
+    bar.setAttribute('aria-label', 'Panorama controls');
+
+    var infoBtn = toolButton('About this panorama',
+      svgIcon('<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.6h.01"/>'));
+    var fullBtn = toolButton('Full screen',
+      svgIcon('<path d="M4 9V4h5"/><path d="M15 4h5v5"/><path d="M20 15v5h-5"/><path d="M9 20H4v-5"/>'));
+    var homeBtn = toolButton('Reset view',
+      svgIcon('<path d="M4 11l8-7 8 7"/><path d="M6 9.5V19a1 1 0 0 0 1 1h4v-5.5h2V20h4a1 1 0 0 0 1-1V9.5"/>'));
+    var outBtn = toolButton('Zoom out',
+      svgIcon('<path d="M6 12h12"/>'));
+    var zoomEl = document.createElement('span');
+    zoomEl.className = 'pv-zoom';
+    zoomEl.setAttribute('role', 'status');
+    zoomEl.textContent = zoomPct() + '%';
+    var inBtn = toolButton('Zoom in',
+      svgIcon('<path d="M12 6v12"/><path d="M6 12h12"/>'));
+
+    bar.appendChild(infoBtn);
+    bar.appendChild(fullBtn);
+    bar.appendChild(homeBtn);
+    bar.appendChild(outBtn);
+    bar.appendChild(zoomEl);
+    bar.appendChild(inBtn);
+    container.appendChild(bar);
+
+    // Keep the toolbar itself out of the library's control pipeline: buttons
+    // must not start a drag, and a wheel over the bar must not zoom.
+    ['pointerdown', 'mousedown', 'touchstart', 'wheel'].forEach(function (ev) {
+      bar.addEventListener(ev, function (e) {
+        e.stopPropagation();
+        if (ev === 'wheel') e.preventDefault();
+      });
+    });
+
+    // Zoom IN shrinks the fov (bigger view); zoom OUT widens it. Wheel mapping above
+    // follows the same rule.
+    outBtn.addEventListener('click', function () { zoomCentre(BUTTON_STEP); });
+    inBtn.addEventListener('click', function () { zoomCentre(1 / BUTTON_STEP); });
+
+    // --- Home: tween back to the base view with an S-curve ease (cubic-bezier
+    //     equivalent easeInOutCubic). Reduced motion jumps straight there. ---
+    var tweenId = null;
+    function easeInOutCubic(t) {
+      return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    }
+    function goHome() {
+      if (tweenId) { cancelAnimationFrame(tweenId); tweenId = null; }
+      var from = view.parameters();
+      var toYaw = BASE_YAW * DEG;
+      var toPitch = -BASE_PITCH * DEG;   // negate: URL lat -> marzipano native
+      var toFov = BASE_FOV * DEG;
+      var dYaw = ((toYaw - from.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI; // shortest way round
+      var dPitch = toPitch - from.pitch;
+      var dFov = toFov - from.fov;
+      if (reduceMotion) {
+        view.setYaw(toYaw); view.setPitch(toPitch); view.setFov(toFov);
+        return;
+      }
+      var durMs = 800;
+      var t0 = performance.now();
+      function step(now) {
+        var t = clamp((now - t0) / durMs, 0, 1);
+        var k = easeInOutCubic(t);
+        view.setYaw(from.yaw + dYaw * k);
+        view.setPitch(from.pitch + dPitch * k);
+        view.setFov(from.fov + dFov * k);
+        if (t < 1) { tweenId = requestAnimationFrame(step); } else { tweenId = null; }
+      }
+      tweenId = requestAnimationFrame(step);
+    }
+    homeBtn.addEventListener('click', goHome);
+
+    // --- Full screen: request fullscreen on the stage. Inside the site's iframe
+    //     the browser promotes the iframe itself (the host page sets
+    //     allow="fullscreen" on it). The stage plays an S-curve ease in/out. ---
+    function fullscreenElement() {
+      return document.fullscreenElement || document.webkitFullscreenElement || null;
+    }
+    function playStageAnim(cls) {
+      container.classList.remove('pv-fs-in', 'pv-fs-out');
+      container.classList.add(cls);
+      // Sticky marker for tooling/tests: the animation class itself is cleared on
+      // animationend, but which transition last played stays readable here.
+      container.dataset.pvFs = cls;
+    }
+    container.addEventListener('animationend', function () {
+      container.classList.remove('pv-fs-in', 'pv-fs-out');
+    });
+    fullBtn.addEventListener('click', function () {
+      var el = fullscreenElement();
+      if (el) {
+        var exit = document.exitFullscreen || document.webkitExitFullscreen;
+        if (exit) exit.call(document);
+        return;
+      }
+      var req = container.requestFullscreen || container.webkitRequestFullscreen;
+      if (!req) { return; }  // engine without fullscreen support: button stays inert
+      req.call(container);
+    });
+    function onFullscreenChange() {
+      var on = !!fullscreenElement();
+      fullBtn.setAttribute('aria-label', on ? 'Exit full screen' : 'Full screen');
+      fullBtn.title = fullBtn.getAttribute('aria-label');
+      fullBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      playStageAnim(on ? 'pv-fs-in' : 'pv-fs-out');
+    }
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+
+    // --- info panel (owner round 23): replaces the intro text that used to sit
+    //     between the page heading and the panorama. Plain words, and honest
+    //     about what the photo covers: 360 all the way around, 150 up-and-down,
+    //     the overhead cap filled in by a computer as a separate step. ---
+    var panel = document.createElement('div');
+    panel.className = 'pv-panel';
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-label', 'About this panorama');
+    panel.hidden = true;
+    panel.innerHTML =
+      '<h2>About this panorama</h2>' +
+      '<p>Homes near where the drone flew are blurred. The blurred squares carry the words ' +
+      'BLURRED FOR PRIVACY in their pixels. Everything else is exactly as the original photograph.</p>' +
+      '<p>The photo covers 360 degrees all the way around you, but only 150 degrees up and down, ' +
+      'not a full 180. The area straight overhead is not part of the photo: a computer filled it ' +
+      'in as a separate step.</p>' +
+      '<p>Zoom reads 100% at the standard view. 400% is the closest you can get. Scroll the wheel ' +
+      'over the spot you want to move into, drag to look around, or use the buttons. The address ' +
+      'bar always holds the exact view you are in - copy it to share it.</p>';
+    var closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'pv-btn pv-panel-close';
+    closeBtn.setAttribute('aria-label', 'Close');
+    closeBtn.title = 'Close';
+    closeBtn.innerHTML = svgIcon('<path d="M7 7l10 10"/><path d="M17 7L7 17"/>');
+    panel.appendChild(closeBtn);
+    container.appendChild(panel);
+    ['pointerdown', 'mousedown', 'touchstart', 'wheel'].forEach(function (ev) {
+      panel.addEventListener(ev, function (e) {
+        e.stopPropagation();
+        if (ev === 'wheel') e.preventDefault();
+      });
+    });
+    function setInfoOpen(open) {
+      panel.hidden = !open;
+      infoBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+    infoBtn.addEventListener('click', function () {
+      setInfoOpen(panel.hidden);
+    });
+    closeBtn.addEventListener('click', function () { setInfoOpen(false); });
+    container.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !panel.hidden) setInfoOpen(false);
+    });
+
     // --- deep-link state: debounced write-back of yaw/pitch/fov (degrees) ---
     // NOTE: marzipano uses DOM-style events (minimal-event-emitter): addEventListener, NOT Node's .on()
     var urlTimer = null;
     view.addEventListener('change', function () {
+      zoomEl.textContent = zoomPct() + '%';
       if (urlTimer) clearTimeout(urlTimer);
       urlTimer = setTimeout(function () {
         var p = view.parameters();

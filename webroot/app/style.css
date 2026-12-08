@@ -1,4 +1,3 @@
-main { margin: 0; padding: 0; }
 html, body { margin: 0; padding: 0; height: 100%; background: #000; overflow: hidden; }
 #pano { position: absolute; inset: 0; width: 100vw; height: 100vh; touch-action: none; }
 canvas { display: block; }
@@ -8,3 +7,51 @@ canvas { display: block; }
   opacity: .85; transition: opacity .3s ease; pointer-events: none; white-space: nowrap;
 }
 #loading.hidden { opacity: 0; }
+
+/* Owner round 23 (2026-12-09): in-view controls. viewer.js builds the toolbar
+   and the info panel; these rules style them. Dark pill bottom-right so it
+   never sits where people drag the panorama. */
+.pv-bar {
+  position: absolute; right: 12px; bottom: 12px; z-index: 5;
+  display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; align-items: center;
+  padding: 6px; border-radius: 14px;
+  background: rgba(10, 12, 16, .72); color: #fff;
+}
+.pv-btn {
+  width: 44px; height: 44px; display: grid; place-items: center; flex: 0 0 auto;
+  border: 0; border-radius: 9px; background: transparent; color: #fff; cursor: pointer;
+}
+.pv-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.pv-btn svg { display: block; }
+@media (hover: hover) {
+  .pv-btn:hover { background: rgba(255, 255, 255, .14); }
+}
+.pv-btn:active { background: rgba(255, 255, 255, .22); }
+.pv-zoom {
+  min-width: 56px; text-align: center; flex: 0 0 auto;
+  font: 600 13px/1 system-ui, sans-serif; letter-spacing: .04em; font-variant-numeric: tabular-nums;
+}
+
+/* Info panel: the text that used to sit between the page heading and the
+   panorama now lives here (opened by the info button). */
+.pv-panel {
+  position: absolute; left: 12px; right: 12px; bottom: 84px; z-index: 6;
+  margin: 0 auto; max-width: 430px; max-height: calc(100% - 130px); overflow: auto;
+  padding: 14px 16px 10px; border-radius: 14px;
+  background: rgba(10, 12, 16, .88); color: #fff;
+  font: 14px/1.55 system-ui, sans-serif;
+}
+.pv-panel[hidden] { display: none; }
+.pv-panel h2 { margin: 0 0 8px; font-size: 15px; }
+.pv-panel p { margin: 0 0 10px; }
+.pv-panel-close { position: absolute; right: 6px; top: 6px; width: 36px; height: 36px; }
+
+/* Full screen: S-curve ease in/out on the stage (owner's requested animation
+   language). Reduced motion switches the animation off. */
+@keyframes pv-fs-in { from { transform: scale(.88); opacity: .55; } to { transform: none; opacity: 1; } }
+@keyframes pv-fs-out { from { transform: none; opacity: 1; } to { transform: scale(.92); opacity: .7; } }
+#pano.pv-fs-in { animation: pv-fs-in .45s cubic-bezier(.65, 0, .35, 1) both; }
+#pano.pv-fs-out { animation: pv-fs-out .35s cubic-bezier(.65, 0, .35, 1) both; }
+@media (prefers-reduced-motion: reduce) {
+  #pano.pv-fs-in, #pano.pv-fs-out { animation: none; }
+}
