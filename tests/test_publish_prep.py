@@ -1,5 +1,6 @@
 """Publish-prep gates: privacy blur bands, detail caps, seam-free joins, spec validation."""
 import json
+import math
 import os
 import sys
 import tempfile
@@ -128,6 +129,77 @@ class TestPublishPrep(unittest.TestCase):
                          (-35, -18, 12))
         self.assertEqual((regions[2]['latFrom'], regions[2]['latTo'], regions[2]['blurFactor']),
                          (-18, 90, 12))
+
+
+class TestRowSpanTiling(unittest.TestCase):
+    """I1 fix (2026-12-08 final review): real masters put region boundaries on FRACTIONAL
+    rows (50948x25474: lat -18 -> 15284.4, lat -35 -> 17690.28). Row spans must tile
+    exactly - neighbours touch, coverage is whole - because a 1-row overlap on fractional
+    boundaries makes every join window collapse to zero and the feathered joins never
+    happen. The 1440x720 tests above hide this: their boundary rows are exact integers."""
+
+    H = 1373  # lat -18 -> 823.8 and lat -35 -> 953.47: both boundaries fractional
+    W = 2746
+
+    def _regions(self):
+        return [
+            {'latFrom': -90.0, 'latTo': -35.0, 'blurFactor': 96, 'lonFrom': -180.0, 'lonTo': 180.0},
+            {'latFrom': -35.0, 'latTo': -18.0, 'blurFactor': 12, 'lonFrom': -180.0, 'lonTo': 180.0},
+            {'latFrom': -18.0, 'latTo': 90.0, 'blurFactor': 12, 'lonFrom': -180.0, 'lonTo': 180.0},
+        ]
+
+    def _synth(self, tmp):
+        """4x4-cell synthetic at this class's fractional height (same texture as the 720
+        tests use, scaled - see TestPublishPrep._cells docstring for why 4x4)."""
+        arr = np.zeros((self.H, self.W, 3), dtype=np.uint8)
+        yy, xx = np.mgrid[0:self.H, 0:self.W]
+        arr[..., 0] = (((xx // 4 + yy // 4) % 2) * 205 + 25).astype(np.uint8)
+        arr[..., 1] = (((xx // 4) % 2) * 185 + 35).astype(np.uint8)
+        arr[..., 2] = (((yy // 4) % 2) * 195 + 30).astype(np.uint8)
+        path = os.path.join(tmp, 'frac-master.jpg')
+        Image.fromarray(arr).save(path, 'JPEG', quality=92)
+        return path
+
+    def test_spans_tile_exactly_at_fractional_height(self):
+        spans = sorted(pp._row_span(r, self.H) for r in self._regions())
+        self.assertEqual(spans[0][0], 0, 'coverage must start at row 0')
+        self.assertEqual(spans[-1][1], self.H, 'coverage must end past the last row')
+        for i, ((a0, a1), (b0, b1)) in enumerate(zip(spans, spans[1:])):
+            self.assertEqual(b0, a1,
+                             'join %d does not tile: span (%d,%d) then (%d,%d)'
+                             % (i, a0, a1, b0, b1))
+
+    def test_join_windows_open_on_fractional_spans(self):
+        """join_windows(spans, h) -> per-span (ov_up, ov_down) row windows. Inner joins
+        must open on BOTH sides, or the blend pass has nothing to blend."""
+        spans = sorted(pp._row_span(r, self.H) for r in self._regions())
+        wins = pp.join_windows(spans, self.H)
+        self.assertEqual(len(wins), 3)
+        for k in range(3):
+            ov_up, ov_down = wins[k]
+            self.assertGreater(ov_up if k > 0 else ov_down, 0,
+                               'join window closed at span %d: blends never fire' % k)
+        self.assertGreater(wins[1][0], 0, 'the middle region lost its upper window')
+        self.assertGreater(wins[1][1], 0, 'the middle region lost its lower window')
+
+    def test_join_has_no_seam_at_fractional_height(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        spec_path = os.path.join(tmp.name, 'frac-spec.json')
+        with open(spec_path, 'w', encoding='utf-8') as f:
+            json.dump({'regions': self._regions()}, f)
+        out_path = os.path.join(tmp.name, 'frac-out.jpg')
+        pp.process_master(self._synth(tmp.name), spec_path, out_path)
+        out = np.asarray(Image.open(out_path))
+        self.assertEqual(out.shape[:2], (self.H, self.W))
+        boundary = int(math.floor((90.0 + 35.0) / 180.0 * self.H))  # the lat -35 join row
+        dy = [float(np.abs(out[y].astype(np.int16) - out[y + 1].astype(np.int16)).mean())
+              for y in range(boundary - 50, boundary + 50)]
+        mean_dy = sum(dy) / len(dy)
+        for i, d in enumerate(dy):
+            self.assertLessEqual(d, mean_dy * 4.0 + 1e-9,
+                                 'seam spike at row %d: dy=%.2f vs band mean %.2f'
+                                 % (boundary - 50 + i, d, mean_dy))
 
 
 if __name__ == '__main__':
