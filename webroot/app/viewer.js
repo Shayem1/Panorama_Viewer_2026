@@ -85,10 +85,17 @@
       if (urlTimer) clearTimeout(urlTimer);
       urlTimer = setTimeout(function () {
         var p = view.parameters();
-        var q = '?yaw=' + (p.yaw / DEG).toFixed(2) +
-                '&pitch=' + (-(p.pitch / DEG)).toFixed(2) +   // negate: emit URL pitch as lat (north +)
-                '&fov=' + (p.fov / DEG).toFixed(1);
-        history.replaceState(null, '', location.pathname + q);
+        var yd = (p.yaw / DEG).toFixed(2);
+        var pd = (-(p.pitch / DEG)).toFixed(2);   // negate: emit URL pitch as lat (north +)
+        var fd = (p.fov / DEG).toFixed(1);
+        history.replaceState(null, '', location.pathname + '?yaw=' + yd + '&pitch=' + pd + '&fov=' + fd);
+        // Embedded in another page: hand the host page the live view state (degrees) so
+        // the HOST's address bar stays shareable too. Same-origin only.
+        if (window.parent !== window) {
+          window.parent.postMessage({ type: 'panoviewer:view',
+                                      yaw: parseFloat(yd), pitch: parseFloat(pd), fov: parseFloat(fd) },
+                                    location.origin);
+        }
       }, 400);
     });
 

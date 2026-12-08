@@ -1,0 +1,5 @@
+{"regions": [
+  {"latFrom": -90, "latTo": -35, "blurFactor": 24, "stampText": "BLURRED FOR PRIVACY"},
+  {"latFrom": -35, "latTo": -18, "blurFactor": 6},
+  {"latFrom": -18, "latTo": 90, "blurFactor": 12}
+]}

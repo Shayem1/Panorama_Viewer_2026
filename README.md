@@ -4,12 +4,13 @@ A local-first web viewer for **huge equirectangular panoramas** (tested to 50,95
 
 Status: functional alpha. All scripts work end-to-end; not yet release-hardened.
 
-This branch (`main`) is the barebones subset — only what's needed to run the program (tiler + viewer app). A full development tree with tests, plan docs and research tooling lives on the `dev` branch. Tags: `v1.0.0-alpha` / `v1.0.0-alpha-dev`.
+> Branches: this branch (`dev`) carries the full development tree (tests, plan docs, research tooling). The `main` branch is a barebones subset with only what's needed to run the program. Tags: `v1.0.0-alpha-dev` / `v1.0.0-alpha`.
 
 ## Requirements
 
 - **Python 3.10+** with `Pillow` and `numpy` (tested on Python 3.14 / Pillow 12.x). Tiling only.
 - **Hugin/nona (optional)** — needed only for the fast `--engine hugin`; install as described below (`vendor/hugin/`, not committed to git).
+- **Node.js + npm** — only if you need to re-vendor the viewer library (`research/install_libs.bat`).
 - Any modern browser with WebGL (desktop or mobile) for viewing.
 
 ## Quickstart
@@ -64,7 +65,7 @@ Download a Windows build of [Hugin](https://hugintool.org/download.html) (mirror
 
 ### Benchmarks
 
-Benchmark machine: Windows 11 Pro, AMD Ryzen 9 7945HX (16C/32T), 96 GB RAM, Radeon RX 9070 XT + Radeon 610M graphics.
+Benchmark machine: Windows 11 Pro, AMD Ryzen 9 7945HX (16C/32T), 96 GB RAM, Radeon RX 9070 XT + Radeon 610M graphics. Python engine re-measured after the 2026-09-01 speed pass; hugin numbers unchanged:
 
 | Sample | Source px | Levels / tile px | Engine | Tiling time | Peak RSS |
 |---|---|---|---|---|---|
@@ -83,37 +84,59 @@ Threaded static server over `webroot/` (so tile requests load **in parallel pack
 
 ## Viewing — `webroot/app/`
 
-- `viewer.js` — fetches sibling `pano.json`, builds a Marzipano `CubeGeometry` + `ImageUrlSource` (concurrency 12, FOV-driven tile search), and a `RectilinearView` limited so **max zoom ≈ 1 source px per device pixel** (`limit.traditional(topFacePx, 75°, 120°)` — the floor adapts to screen height and `devicePixelRatio`).
-- `lib/marzipano.js` — vendored Marzipano (Apache-2.0). To update it later: `npm install marzipano` anywhere and copy the bundled file over this one.
+- `viewer.js` — fetches sibling `pano.json`, builds a Marzipano `CubeGeometry` + `ImageUrlSource` (concurrency 12, FOV-driven tile search), and a `RectilinearView` limited so **max zoom ≈ 1 source px per device pixel** (`limit.traditional(topFacePx, 75°, 120°)` — the floor adapts to screen height and `devicePixelRatio`; e.g. ~8.5° fov on desktop 1080p, ~17.6° on a dpr-3 phone for the largest sample).
+- `lib/marzipano.js` — vendored Marzipano (Apache-2.0); re-vendor with `python scripts\vendor_marzipano.py` after updating `research/node_modules`.
 - Tile loading is pack-based: up to 12 requests in flight, coarse-to-fine progressive compositing; on the largest sample a typical view loads ~44–100 of the 8,184 tiles.
 
-## Layout
+## Layout (dev branch)
 
 ```
 webroot/            static site root (deploy this folder)
   app/              shared viewer: index stub assets, viewer.js, style.css, lib/marzipano.js
-  pano/<id>/        one folder per panorama (generated at tiling time; not committed)
-scripts/
-  tile_pano.py      CLI tiler entry point
-  serve.py          threaded static server for local use
-  check_layout.py   validates a tiled output (file counts/names per level)
-  smoke_serve.py    boots serve.py in a subprocess and asserts key URLs return 200
-  pano_tiler/       tiler package: geometry.py, reproject.py, engine.py, hugin_engine.py
+  pano/<id>/        one folder per panorama (generated; git-ignored — index.html, pano.json, preview.jpg, tiles/)
+scripts/            tile_pano.py, serve.py, check_layout.py, smoke_serve.py, vendor_marzipano.py,
+                    probe_*.py dev probes, and the pano_tiler package:
+  pano_tiler/       geometry.py, reproject.py, engine.py, hugin_engine.py
+tests/              unittest suite (51 tests) — python -m unittest discover tests
+plan/               design spec + build log + decisions.md decision log
+research/           dev tools & evidence: node_modules/ (pannellum+marzipano via install_libs.bat),
+                    seam/pole analysis (check_seams.py), headless render checks, Hugin/nona comparison
+                    scripts, browser-verification shots, dev/ probe scripts + local logs
 vendor/hugin/       vendored Hugin/nona install — required for `--engine hugin` (not committed; see above)
 ```
 
 ## Verification commands
 
 ```
-python scripts\check_layout.py webroot\pano\<id>   # per-level file count/name checks on a tiled output
+python -m unittest discover tests            # 51 unit/integration tests
+python scripts\check_layout.py webroot\pano\<id>   # per-level file count/name checks
 python scripts\smoke_serve.py                # server smoke test (self-terminating)
+python research\check_seams.py               # objective seam/pole continuity analysis (needs serve.py running or start its own)
 ```
 
-Verified end-to-end against three sample sizes: rendering, first-paint-from-preview-strip, zero failed tile requests, max-zoom density ≈ 1 source px/device px, parallel-pack loading, seam/pole continuity, and phone-viewport touch (swipe/pinch + deep-link write-back).
+Full end-to-end gates were run against all three samples: rendering, first-paint-from-preview-strip, zero failed tile requests, max-zoom density ≈ 1 source px/device px, parallel-pack loading, seam/pole continuity, and phone-viewport touch (swipe/pinch + deep-link write-back). See `plan/decisions.md` for measured values.
 
 ## Adding a new panorama
 
 Drop any equirectangular RGB JPEG in place, run the tiler with its path, refresh `serve.py`'s output or restart it — the new `/pano/<slug>/` page appears automatically (no registry or build step). Sources should be 2:1 equirectangular; larger sources take proportionally longer but use roughly constant memory.
+
+## Publishing a panorama (privacy blur + watermarks)
+
+Two commands prepare a panorama for public web display:
+
+```bat
+python scripts\publish_prep.py SRC.jpg --spec scripts\publish_specs\glenfield-sunset.json --out processed.jpg
+python scripts\tile_pano.py processed.jpg --engine hugin --watermark --spec scripts\publish_specs\glenfield-sunset.json
+```
+
+`publish_prep` reads a lat/lon region spec JSON: privacy regions are blurred hard, distant
+regions drop to the detail public satellite imagery already shows, and the joins between
+regions are blended so no seam shows. `--watermark` then stamps every tile and every preview
+band: the `SKYWORKSDOMAIN` ownership mark by default, and the region's own `stampText`
+(for example `BLURRED FOR PRIVACY`) inside regions that name one. Region lat/lon coordinates
+match the viewer's `?yaw=&pitch=` deep links, so you can name regions straight from the
+viewer's own view. The stamp text is chosen per tile by the tile's centre position, at every
+zoom level.
 
 ## Deployment note
 
