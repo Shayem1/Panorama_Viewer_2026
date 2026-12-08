@@ -187,5 +187,35 @@ class TestCliWiring(unittest.TestCase):
         self.assertEqual(cm.exception.code, 2)
 
 
+class TestDrawStamp(unittest.TestCase):
+    """I4 fix (2026-12-08 final review): the site pipeline stamps the portfolio strip -
+    a standalone published rendition. stamp.py must expose the single-image draw publicly
+    (the site tools import it; only stamp_tiles used it privately so far)."""
+
+    @staticmethod
+    def _stamp_ink(arr):
+        """Near-white stamp ink pixels in the bottom-right box: the composite of INK
+        (245 at 0.75 alpha) on a near-black base lands ~186-201 luma; >170 separates it
+        from an unstamped dark image (luma < 25)."""
+        h, w = arr.shape[0], arr.shape[1]
+        box = arr[h - 8 - 30:h - 8, w - 8 - 210:w - 8]
+        lum = box.astype(np.float64) @ np.array([0.299, 0.587, 0.114])
+        return int((lum > 170).sum())
+
+    def test_draw_stamp_returns_a_stamped_copy(self):
+        img = Image.new('RGB', (512, 512), (10, 12, 14))
+        out = stamp.draw_stamp(img, DEFAULT_TEXT, 512)
+        self.assertEqual(out.size, (512, 512))
+        self.assertGreater(self._stamp_ink(np.asarray(out)), 100,
+                           'draw_stamp left the mark ink out')
+
+    def test_draw_stamp_does_not_mutate_the_input(self):
+        img = Image.new('RGB', (512, 512), (10, 12, 14))
+        before = np.asarray(img).copy()
+        stamp.draw_stamp(img, DEFAULT_TEXT, 512)
+        self.assertTrue(np.array_equal(np.asarray(img), before),
+                        'draw_stamp drew onto the caller image')
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -103,6 +103,14 @@ def _stamp_image(img, text, lay):
     return Image.alpha_composite(img.convert('RGBA'), over).convert('RGB')
 
 
+def draw_stamp(img, text, tile_px):
+    """Public single-image stamp: returns a NEW RGB image carrying the bottom-right mark,
+    same ink and area budget as the tile pass. For standalone published renditions that
+    are not part of a tile tree (e.g. a site's portfolio strip). The caller's image is
+    never modified."""
+    return _stamp_image(img, text, stamp_layout(text, tile_px))
+
+
 def stamp_tiles(base_dir, regions, faces_order=None, default=DEFAULT_TEXT):
     """Stamp every tile of every z level plus the preview bands of a finished pano dir.
 
