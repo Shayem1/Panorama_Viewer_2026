@@ -119,13 +119,25 @@ class TestPublishPrep(unittest.TestCase):
     def test_shipped_sunset_2165_spec_parses(self):
         regions = pp.parse_spec(os.path.join(os.path.dirname(__file__), '..', 'scripts',
                                              'publish_specs', 'sunset-2165.json'))
-        # Owner ruling 2026-12-08 (round 20): only the privacy zone is blurred; everything
-        # north of lat -35 stays as the original photograph. The old 96/12/12 ladder is
-        # retired - distant detail cannot reveal anything private at these distances.
+        # Owner ruling 2026-12-09 (round 24): the privacy band follows the near skyline
+        # lon by lon (boundaryByLon, read off the owner's annotated master with a ~0.5deg
+        # upward safety bias). Everything below the line is blurred, to the nadir;
+        # everything above it stays as the original photograph. This supersedes the
+        # round-20 lat -90..-35 nadir-cap scope BELOW the skyline; the round-20
+        # distant-sharp principle survives ABOVE the line.
         self.assertEqual(len(regions), 1)
-        self.assertEqual((regions[0]['latFrom'], regions[0]['latTo'], regions[0]['blurFactor']),
-                         (-90, -35, 96))
-        self.assertEqual(regions[0]['stampText'], 'BLURRED FOR PRIVACY')
+        r = regions[0]
+        self.assertEqual((r['latFrom'], r['latTo'], r['blurFactor']), (-90.0, 90.0, 96))
+        self.assertEqual(r['stampText'], 'BLURRED FOR PRIVACY')
+        b = r['boundaryByLon']
+        self.assertGreaterEqual(len(b), 12)
+        self.assertEqual(b[0][0], -180.0)
+        self.assertEqual(b[-1][0], 180.0)
+        self.assertTrue(all(-90.0 <= lat <= 90.0 for _, lat in b))
+        # Shape witness: deepest dip in the rail-corridor sector (lon 40.7, lat -12.9),
+        # highest rise over the western ridge/treeline (lat +6.5).
+        self.assertGreaterEqual(max(lat for _, lat in b), 6.0)
+        self.assertLessEqual(min(lat for _, lat in b), -12.0)
 
 
 class TestRowSpanTiling(unittest.TestCase):
@@ -201,3 +213,89 @@ class TestRowSpanTiling(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestBoundaryPrivacy(unittest.TestCase):
+    """Owner ruling 2026-12-09: privacy may follow a lon-by-lon skyline boundary
+    (boundaryByLon), not only fixed lat/lon rectangles."""
+
+    BOUNDARY = [[-180.0, 1.1], [-105.0, 6.5], [0.0, -5.0], [40.0, -13.0],
+                [90.0, -5.0], [180.0, 1.1]]
+
+    def _spec(self, tmpdir, obj):
+        path = os.path.join(tmpdir, 'spec.json')
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(obj, f)
+        return path
+
+    def test_parse_accepts_boundary(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = self._spec(td, {'regions': [{'latFrom': -90, 'latTo': 90, 'blurFactor': 8,
+                                             'stampText': 'X', 'boundaryByLon': self.BOUNDARY}]})
+            regions = pp.parse_spec(p)
+            self.assertEqual(regions[0]['boundaryByLon'], self.BOUNDARY)
+
+    def test_parse_rejects_bad_boundaries(self):
+        base = {'latFrom': -90, 'latTo': 90, 'blurFactor': 8}
+        bad_cases = [
+            [[-180, 0], [-90, 0], [-100, 0]],   # lon not strictly increasing
+            [[-100, 0], [100, 0]],              # does not cover -180..180
+            [[-180, 0]],                        # fewer than 2 pairs
+            [[-180, 95], [180, 0]],             # latitude out of range
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            for bad in bad_cases:
+                with self.subTest(bad=bad):
+                    reg = dict(base)
+                    reg['boundaryByLon'] = bad
+                    p = self._spec(td, {'regions': [reg]})
+                    self.assertRaises(ValueError, pp.parse_spec, p)
+
+    def test_boundary_lat_interp(self):
+        self.assertEqual(pp.boundary_lat_at(self.BOUNDARY, -105.0), 6.5)
+        self.assertAlmostEqual(pp.boundary_lat_at(self.BOUNDARY, 20.0),
+                               -5.0 + (20.0 - 0.0) / 40.0 * (-13.0 + 5.0))
+        self.assertEqual(pp.boundary_lat_at(self.BOUNDARY, -999.0), 1.1)  # clamps to the end vertex
+
+    def test_boundary_fill_blurs_below_and_keeps_above(self):
+        h, w = 320, 640
+        rng = np.random.default_rng(7)
+        img = Image.fromarray(rng.integers(0, 255, size=(h, w, 3), dtype=np.uint8))
+        with tempfile.TemporaryDirectory() as td:
+            src = os.path.join(td, 'master.jpg')
+            dst = os.path.join(td, 'out.jpg')
+            refpath = os.path.join(td, 'ref.jpg')
+            img.save(src, 'JPEG', quality=98)
+            # Reference: the same decode->encode chain the untouched rows go through.
+            Image.open(src).save(refpath, 'JPEG', quality=98)
+            spec = self._spec(td, {'regions': [{'latFrom': -90, 'latTo': 90, 'blurFactor': 8,
+                                                'boundaryByLon': self.BOUNDARY}]})
+            pp.process_master(src, spec, dst, quality=98)
+            out = np.asarray(Image.open(dst))
+            ref = np.asarray(Image.open(refpath))
+
+            # Column at lon -105 (the highest vertex, lat 6.5 -> row ~148):
+            x = int((-105.0 + 180.0) / 360.0 * w)
+            line_row = int((90.0 - 6.5) / 180.0 * h)
+
+            # Far above the line: untouched (same decode->encode chain as ref).
+            above_out = out[40:70, x - 20:x + 20].astype(np.int64)
+            above_ref = ref[40:70, x - 20:x + 20].astype(np.int64)
+            self.assertLessEqual(int(np.abs(above_out - above_ref).max()), 2,
+                                 'rows above the boundary must stay the original master')
+
+            # Deep below the line: detail collapses under the 8x privacy blur.
+            def win_var(a):
+                return float(np.var(a[250:290, x - 40:x + 40].astype(np.float64)))
+            self.assertLess(win_var(out), 0.35 * win_var(ref),
+                            'rows below the boundary must lose their detail')
+
+            # The feathered join: mid-feather output rows differ from BOTH pure states
+            # (no hard skyline step), and row-to-row jumps at the line are calmer than
+            # the raw master's own noise jumps.
+            def row_jump(a):
+                band = a[line_row - 2:line_row + 2, x - 40:x + 40].astype(np.float64)
+                return float(np.abs(np.diff(band, axis=0)).mean())
+            self.assertLess(row_jump(out), 0.85 * row_jump(ref),
+                            'the boundary join must be feathered, not a hard seam')
+

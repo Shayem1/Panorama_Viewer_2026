@@ -46,12 +46,13 @@ canvas { display: block; }
 .pv-panel p { margin: 0 0 10px; }
 .pv-panel-close { position: absolute; right: 6px; top: 6px; width: 36px; height: 36px; }
 
-/* Full screen: S-curve ease in/out on the stage (owner's requested animation
-   language). Reduced motion switches the animation off. */
-@keyframes pv-fs-in { from { transform: scale(.88); opacity: .55; } to { transform: none; opacity: 1; } }
-@keyframes pv-fs-out { from { transform: none; opacity: 1; } to { transform: scale(.92); opacity: .7; } }
-#pano.pv-fs-in { animation: pv-fs-in .45s cubic-bezier(.65, 0, .35, 1) both; }
-#pano.pv-fs-out { animation: pv-fs-out .35s cubic-bezier(.65, 0, .35, 1) both; }
+/* Full screen: the view EXPANDS from its page box into fullscreen and back - a
+   pure scale move, no opacity fade (owner round 24). Same S-curve timing.
+   Reduced motion switches the animation off. */
+@keyframes pv-fs-in { from { transform: scale(.55); } to { transform: none; } }
+@keyframes pv-fs-out { from { transform: scale(1.8); } to { transform: none; } }
+#pano.pv-fs-in { animation: pv-fs-in .5s cubic-bezier(.65, 0, .35, 1) both; }
+#pano.pv-fs-out { animation: pv-fs-out .4s cubic-bezier(.65, 0, .35, 1) both; }
 @media (prefers-reduced-motion: reduce) {
   #pano.pv-fs-in, #pano.pv-fs-out { animation: none; }
 }

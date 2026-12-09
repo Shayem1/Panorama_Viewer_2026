@@ -52,7 +52,10 @@ def parse_spec(path):
         if not (-180.0 <= lon_from < lon_to <= 180.0):
             raise ValueError('region %d: need -180 <= lonFrom < lonTo <= 180, got %s..%s'
                              % (i, lon_from, lon_to))
-        out.append({'latFrom': lat_from, 'latTo': lat_to, 'blurFactor': factor,
+        boundary = r.get('boundaryByLon')
+        if boundary is not None:
+            boundary = _parse_boundary(boundary, i)
+        out.append({'boundaryByLon': boundary, 'latFrom': lat_from, 'latTo': lat_to, 'blurFactor': factor,
                     'lonFrom': lon_from, 'lonTo': lon_to,
                     'stampText': r.get('stampText')})
     out.sort(key=lambda r: (r['latFrom'], r['latTo']))
@@ -61,6 +64,63 @@ def parse_spec(path):
             raise ValueError('regions overlap: lat %.f..%.f and %.f..%.f'
                              % (a['latFrom'], a['latTo'], b['latFrom'], b['latTo']))
     return out
+
+
+def _parse_boundary(boundary, region_index):
+    """Validate a boundaryByLon vertex list: [lon, lat] pairs covering -180..180 with
+    strictly increasing lon, lat inside [-90, 90]. Returns the pairs as [[lon, lat]]."""
+    if not isinstance(boundary, list) or len(boundary) < 2:
+        raise ValueError('region %d: boundaryByLon needs >= 2 [lon, lat] pairs' % region_index)
+    parsed = []
+    for p in boundary:
+        try:
+            lon, lat = float(p[0]), float(p[1])
+        except (TypeError, ValueError, IndexError) as exc:
+            raise ValueError('region %d: bad boundary pair (%s)' % (region_index, exc)) from exc
+        if not (-180.0 <= lon <= 180.0 and -90.0 <= lat <= 90.0):
+            raise ValueError('region %d: boundary pair out of range: %s, %s' % (region_index, lon, lat))
+        if parsed and lon <= parsed[-1][0]:
+            raise ValueError('region %d: boundary lons must strictly increase (got %s after %s)'
+                             % (region_index, lon, parsed[-1][0]))
+        parsed.append([lon, lat])
+    if parsed[0][0] > -180.0 or parsed[-1][0] < 180.0:
+        raise ValueError('region %d: boundary must cover -180..180, got %s..%s'
+                         % (region_index, parsed[0][0], parsed[-1][0]))
+    return parsed
+
+
+def boundary_lat_at(boundary, lon):
+    """The boundary line's latitude at `lon` (linear interpolation between vertices;
+    outside the covered range the end vertex holds). The stamp pass shares this."""
+    if lon <= boundary[0][0]:
+        return boundary[0][1]
+    if lon >= boundary[-1][0]:
+        return boundary[-1][1]
+    for (lon1, lat1), (lon2, lat2) in zip(boundary, boundary[1:]):
+        if lon <= lon2:
+            return lat1 + (lon - lon1) / (lon2 - lon1) * (lat2 - lat1)
+    return boundary[-1][1]
+
+
+def _process_boundary(arr, out, region, h, w):
+    """Privacy fill below a lon-by-lon boundary line (owner ruling 2026-12-09: the
+    sunset-2165 privacy band follows the near skyline, not a fixed latitude). The whole
+    frame is box-downscaled by the region's blurFactor; the blurred copy rules BELOW the
+    line, the untouched master rules ABOVE it, and the join is feathered over a +/-F-row
+    smoothstep window per column so no hard skyline seam can show. `out` is modified in
+    place. Unlike the band machinery this covers everything below the line, to -90."""
+    factor = region['blurFactor']
+    whole = _processed_block(arr, 0, h, 0, w, factor)
+    F = max(8, min(BLEND_CAP, h // 40))
+    boundary = region['boundaryByLon']
+    ys = np.fromiter(
+        ((90.0 - boundary_lat_at(boundary, -180.0 + 360.0 * x / w)) / 180.0 * h
+         for x in range(w)), dtype=np.float64, count=w)
+    inv2f = 1.0 / (2.0 * F)
+    for y in range(int(max(0.0, ys.min() - F - 2)), h):
+        u = np.clip((y + F - ys) * inv2f, 0.0, 1.0)
+        alpha = (u * u * (3.0 - 2.0 * u))[:, None]  # 0 above the line, 1 below it
+        out[y] = ((1.0 - alpha) * arr[y] + alpha * whole[y]).astype(np.uint8)
 
 
 def _row_span(region, height):
@@ -128,6 +188,13 @@ def process_master(src_path, spec_path, out_path, quality=92):
     h, w = arr.shape[0], arr.shape[1]
     out = arr.copy()
 
+    # Boundary regions run on their own feathered-fill path (see _process_boundary);
+    # the band machinery below keeps handling plain lat/lon rectangles, as before.
+    total_regions = len(regions)
+    for x in [r for r in regions if r.get('boundaryByLon')]:
+        _process_boundary(arr, out, x, h, w)
+    regions = [r for r in regions if not r.get('boundaryByLon')]
+
     # Extended processed block per region, in ROW order (north->south): each region's rows
     # plus its join windows, one consistent resize per region so core and window paste
     # from the same block. parse_spec sorts by latitude (south->north); the paste pass
@@ -175,7 +242,7 @@ def process_master(src_path, spec_path, out_path, quality=92):
         _fade_edge(out, arr, blocks[-1], top=False)
 
     Image.fromarray(out).save(out_path, 'JPEG', quality=quality)
-    print('processed %dx%d regions=%d -> %s (%.1fs)' % (w, h, len(regions), out_path, time.time() - t0))
+    print('processed %dx%d regions=%d -> %s (%.1fs)' % (w, h, total_regions, out_path, time.time() - t0))
 
 
 def _fade_edge(out, arr, b, top):

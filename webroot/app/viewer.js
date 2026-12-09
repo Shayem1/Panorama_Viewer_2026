@@ -8,21 +8,24 @@
   var DEG = Math.PI / 180;
   function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
-  /* Owner round 23 (2026-12-09): base view + zoom law.
+  /* Owner round 23 (2026-12-09), amended round 24 (2026-12-09): base view + zoom law.
      BASE VIEW: opening the page with no parameters lands on the owner-picked
      default view of the showcase. The Home button returns here too.
-     ZOOM LAW (owner's numbers): zoom% = 50 / fov(deg) * 100.
-     fov 50  = 100% (1x). fov 90 = the widest view (about 56%).
-     400% cap = fov 12.5. The same numbers hold on every device: the old
-     traditional() density cap (1 source px per device px) is retired because
-     its floor moved with each device's pixel count and made the counter mean
+     ZOOM LAW (owner's numbers): the readout is a multiplier, 1x = fov 50 (the
+     standard view); multiplier = 50 / fov(deg), shown like "2.5x" - a multiplier,
+     not a percentage (round 24). fov 90 is the widest view (about 0.6x).
+     ROUND 24 CAP: deepest zoom is 12.5x = fov 4.0. The earlier 400%/fov-12.5 cap
+     sat SHORTER than the old viewer could zoom (its density cap bottomed out near
+     fov 4.3 on desktop), which the owner caught on the live site. fov 4.0 is deeper
+     than that cap was on any device. The old traditional() density cap stays retired:
+     its floor moved with each device's pixel count, so one stated zoom meant
      different things on different screens. */
   var BASE_YAW = 154.81;    // URL degrees (east +)
   var BASE_PITCH = -3.04;   // URL degrees (north/up +)
   var BASE_FOV = 20;        // degrees, vertical field of view
-  var FOV_MIN = 12.5;       // fov at the 400% zoom cap
+  var FOV_MIN = 4.0;        // fov at the 12.5x zoom cap (owner round 24)
   var FOV_MAX = 90;         // widest view
-  var ZOOM_UNIT_FOV = 50;   // the fov that reads as 100% zoom
+  var ZOOM_UNIT_FOV = 50;   // the fov that reads as 1x
   var WHEEL_STEP = 1.15;    // fov ratio per wheel event
   var BUTTON_STEP = 1.25;   // fov ratio per zoom button press
 
@@ -191,9 +194,10 @@
       zoomAt(e.clientX, e.clientY, e.deltaY < 0 ? 1 / WHEEL_STEP : WHEEL_STEP);
     }, { passive: false });
 
-    // --- zoom counter (owner round 23): zoom% = ZOOM_UNIT_FOV / fov(deg) * 100 ---
-    function zoomPct() {
-      return Math.round(ZOOM_UNIT_FOV * 100 / (view.parameters().fov / DEG));
+    // --- zoom readout (owner round 23, round-24 wording): multiplier =
+    //     ZOOM_UNIT_FOV / fov(deg), shown as e.g. "1.0x" / "2.5x" / "12.5x". ---
+    function zoomReadout() {
+      return (ZOOM_UNIT_FOV / (view.parameters().fov / DEG)).toFixed(1) + 'x';
     }
 
     // --- controls toolbar (owner round 23): built here because the pano stub
@@ -233,7 +237,7 @@
     var zoomEl = document.createElement('span');
     zoomEl.className = 'pv-zoom';
     zoomEl.setAttribute('role', 'status');
-    zoomEl.textContent = zoomPct() + '%';
+    zoomEl.textContent = zoomReadout();
     var inBtn = toolButton('Zoom in',
       svgIcon('<path d="M12 6v12"/><path d="M6 12h12"/>'));
 
@@ -340,14 +344,12 @@
     panel.hidden = true;
     panel.innerHTML =
       '<h2>About this panorama</h2>' +
-      '<p>Homes near where the drone flew are blurred. The blurred squares carry the words ' +
-      'BLURRED FOR PRIVACY in their pixels. Everything else is exactly as the original photograph.</p>' +
       '<p>The photo covers 360 degrees all the way around you, but only 150 degrees up and down, ' +
       'not a full 180. The area straight overhead is not part of the photo: a computer filled it ' +
       'in as a separate step.</p>' +
-      '<p>Zoom reads 100% at the standard view. 400% is the closest you can get. Scroll the wheel ' +
-      'over the spot you want to move into, drag to look around, or use the buttons. The address ' +
-      'bar always holds the exact view you are in - copy it to share it.</p>';
+      '<p>Zoom is a multiplier: 1x is the standard view, 12.5x is the closest you can get. Scroll ' +
+      'the wheel over the spot you want to move into, drag to look around, or use the buttons. The ' +
+      'address bar always holds the exact view you are in - copy it to share it.</p>';
     var closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'pv-btn pv-panel-close';
@@ -378,7 +380,7 @@
     // NOTE: marzipano uses DOM-style events (minimal-event-emitter): addEventListener, NOT Node's .on()
     var urlTimer = null;
     view.addEventListener('change', function () {
-      zoomEl.textContent = zoomPct() + '%';
+      zoomEl.textContent = zoomReadout();
       if (urlTimer) clearTimeout(urlTimer);
       urlTimer = setTimeout(function () {
         var p = view.parameters();
