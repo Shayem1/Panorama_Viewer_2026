@@ -18,6 +18,7 @@ research/smoke_shots/
 research/probe_watch_tmp/
 
 # generated / downloaded
+manifests/
 __pycache__/
 *.pyc
 node_modules/
