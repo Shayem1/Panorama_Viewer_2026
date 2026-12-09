@@ -195,9 +195,13 @@
     }, { passive: false });
 
     // --- zoom readout (owner round 23, round-24 wording): multiplier =
-    //     ZOOM_UNIT_FOV / fov(deg), shown as e.g. "1.0x" / "2.5x" / "12.5x". ---
+    //     ZOOM_UNIT_FOV / fov(deg), shown as e.g. "1.0x" / "2.5x" / "12.5x".
+    //     The 1e-6 nudge keeps binary rounding noise (a button step lands on
+    //     40.000000000000002 deg, i.e. multiplier 1.249999999...) from showing
+    //     "1.2x" where the owner's law says 1.3x. ---
     function zoomReadout() {
-      return (ZOOM_UNIT_FOV / (view.parameters().fov / DEG)).toFixed(1) + 'x';
+      var m = ZOOM_UNIT_FOV / (view.parameters().fov / DEG);
+      return (Math.round(m * 10 + 1e-6) / 10).toFixed(1) + 'x';
     }
 
     // --- controls toolbar (owner round 23): built here because the pano stub
