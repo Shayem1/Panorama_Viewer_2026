@@ -129,11 +129,17 @@ python scripts\publish_prep.py SRC.jpg --spec scripts\publish_specs\sunset-2165.
 python scripts\tile_pano.py processed.jpg --engine hugin --watermark --spec scripts\publish_specs\sunset-2165.json
 ```
 
-`publish_prep` reads a region spec JSON: plain lat/lon rectangles, or a `boundaryByLon`
-privacy boundary (owner ruling 2026-12-09 - sunset-2165's privacy band follows the near
-skyline lon by lon: everything below the line blurred, everything above it the original
-photo). Privacy regions are blurred hard, everything outside them keeps the
-original photo detail, and the join is blended so no seam shows. `--watermark` then stamps every tile and every preview
+`publish_prep` reads a region spec JSON: plain lat/lon rectangles, and/or `boundaryByLon`
+privacy lines. A privacy line region blurs everything below it (to -90); when a region also
+names `boundaryBottomByLon`, it blurs only the band between its two lines - so a stack of two
+line regions builds a blur ladder (owner ruling 2026-12-09, round 26: above the top line the
+photo stays original because the land is too far to reveal anything, the middle band gets a
+light blur because distance already lowers its quality, and the deep band keeps the full 96x
+blur). `scripts/boundary_measure.py` reads a drawn line off a viewer screenshot back into
+master lat/lon, so the spec is a faithful record of an owner's annotated view. Spec
+`blackouts` rectangles are filled fully black after every blur region (no-photo military
+sites - blur is never enough there), and their tiles carry no stamp at all. Joins between
+zones are feathered per column so no seam shows. `--watermark` then stamps every tile and every preview
 band: the `SKYWORKSDOMAIN` ownership mark by default, and the region's own `stampText`
 (for example `BLURRED FOR PRIVACY`) inside regions that name one. Region lat/lon coordinates
 match the viewer's `?yaw=&pitch=` deep links, so you can name regions straight from the

@@ -55,14 +55,68 @@ def parse_spec(path):
         boundary = r.get('boundaryByLon')
         if boundary is not None:
             boundary = _parse_boundary(boundary, i)
-        out.append({'boundaryByLon': boundary, 'latFrom': lat_from, 'latTo': lat_to, 'blurFactor': factor,
+        bottom = r.get('boundaryBottomByLon')
+        if bottom is not None:
+            bottom = _parse_boundary(bottom, i)
+            _check_ladder(boundary, bottom, i)
+        out.append({'boundaryByLon': boundary, 'boundaryBottomByLon': bottom,
+                    'latFrom': lat_from, 'latTo': lat_to, 'blurFactor': factor,
                     'lonFrom': lon_from, 'lonTo': lon_to,
                     'stampText': r.get('stampText')})
-    out.sort(key=lambda r: (r['latFrom'], r['latTo']))
-    for a, b in zip(out, out[1:]):
+    # Plain lat/lon bands keep the band machinery (sorted, overlap-checked). Boundary
+    # regions (round 25/26) are checked by nesting instead and returned deep-first so
+    # the fill order builds the ladder from the bottom up.
+    plain = sorted([r for r in out if r['boundaryByLon'] is None],
+                   key=lambda r: (r['latFrom'], r['latTo']))
+    for a, b in zip(plain, plain[1:]):
         if b['latFrom'] < a['latTo']:
             raise ValueError('regions overlap: lat %.f..%.f and %.f..%.f'
                              % (a['latFrom'], a['latTo'], b['latFrom'], b['latTo']))
+    bounded = sorted([r for r in out if r['boundaryByLon'] is not None],
+                     key=lambda r: _boundary_mean(r['boundaryByLon']))
+    return bounded + plain
+
+
+def _boundary_mean(boundary):
+    return sum(p[1] for p in boundary) / len(boundary)
+
+
+def _check_ladder(top, bottom, region_index):
+    """boundaryBottomByLon must never cross above boundaryByLon: at every vertex lon
+    of either curve the top line's latitude must be >= the bottom line's (otherwise
+    the light band would flip inside out)."""
+    for lon in sorted({p[0] for p in top} | {p[0] for p in bottom}):
+        t = boundary_lat_at(top, lon)
+        b = boundary_lat_at(bottom, lon)
+        if t < b - 1e-9:
+            raise ValueError('region %d: boundaryBottomByLon crosses boundaryByLon at '
+                             'lon %g (top %.2f below bottom %.2f)' % (region_index, lon, t, b))
+
+
+def parse_blackouts(spec_path):
+    """Round 26 (owner ruling 2026-12-09): no-photo zones filled fully black (military
+    sites). Validated lat/lon rectangles; missing key -> []."""
+    with open(spec_path, encoding='utf-8') as f:
+        data = json.load(f)
+    raw = data.get('blackouts', [])
+    if not isinstance(raw, list):
+        raise ValueError('blackouts must be a list')
+    out = []
+    for i, q in enumerate(raw):
+        try:
+            lat_from = float(q['latFrom'])
+            lat_to = float(q['latTo'])
+            lon_from = float(q['lonFrom'])
+            lon_to = float(q['lonTo'])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError('blackout %d: bad field (%s)' % (i, exc)) from exc
+        if not (-90.0 <= lat_from < lat_to <= 90.0):
+            raise ValueError('blackout %d: need -90 <= latFrom < latTo <= 90, got %s..%s'
+                             % (i, lat_from, lat_to))
+        if not (-180.0 <= lon_from < lon_to <= 180.0):
+            raise ValueError('blackout %d: need -180 <= lonFrom < lonTo <= 180, got %s..%s'
+                             % (i, lon_from, lon_to))
+        out.append({'latFrom': lat_from, 'latTo': lat_to, 'lonFrom': lon_from, 'lonTo': lon_to})
     return out
 
 
@@ -103,32 +157,60 @@ def boundary_lat_at(boundary, lon):
 
 
 def _process_boundary(arr, out, region, h, w):
-    """Privacy fill below a lon-by-lon boundary line (owner ruling 2026-12-09: the
-    sunset-2165 privacy band follows the near skyline, not a fixed latitude). The whole
-    frame is box-downscaled by the region's blurFactor; the blurred copy rules BELOW the
-    line, the untouched master rules ABOVE it, and the join is feathered over a +/-F-row
-    smoothstep window per column so no hard skyline seam can show. `out` is modified in
-    place. Unlike the band machinery this covers everything below the line, to -90."""
+    """Privacy fill between a lon-by-lon top boundary and (optionally) a lon-by-lon
+    bottom boundary (owner rulings 2026-12-09 rounds 25/26). The whole frame is
+    box-downscaled by the region's blurFactor; the blurred copy rules BELOW the top
+    line and - when boundaryBottomByLon is set - only down to the bottom line, so
+    several boundary regions stack into a blur ladder (sharp / light / deep). The
+    joins feather over a +/-F-row smoothstep window per column, against whatever is
+    already in `out` (the untouched master for the first region, the previous fill's
+    result for the next), so no hard seam can show. `out` is modified in place.
+    Without a bottom boundary this covers everything below the line, to -90."""
     factor = region['blurFactor']
     # Owner round 25 (2026-12-09): the fill smooths at the small scale before the
-    # bilinear return, so the 96x BOX cell facets cannot stand as hard edges. In the
+    # bilinear return, so the BOX cell facets cannot stand as hard edges. In the
     # low-pitch zones the cube re-projection was stretching those facets into a
     # tile-scale mosaic of flat slabs (the glitch the owner saw zoomed into the nadir
     # band). The gaussian runs here, boundary-only: a single whole-frame block, so no
     # join-window phase effects, and the plain lat/lon band machinery stays untouched.
+    # Round 26: the radius scales with the factor (1.0 at 96x = byte-identical to
+    # round 25; lighter fills must keep proportionally more structure - the whole
+    # point of the light band is that its blur is gentler).
+    radius = min(1.0, max(0.25, factor / 96.0))
     small = Image.fromarray(arr).resize((max(1, w // factor), max(1, h // factor)), Image.BOX)
-    small = small.filter(ImageFilter.GaussianBlur(radius=1.0))
+    small = small.filter(ImageFilter.GaussianBlur(radius=radius))
     whole = np.asarray(small.resize((w, h), Image.BILINEAR))
     F = max(8, min(BLEND_CAP, h // 40))
     boundary = region['boundaryByLon']
     ys = np.fromiter(
         ((90.0 - boundary_lat_at(boundary, -180.0 + 360.0 * x / w)) / 180.0 * h
          for x in range(w)), dtype=np.float64, count=w)
+    bottom = region.get('boundaryBottomByLon')
+    if bottom is not None:
+        ys2 = np.fromiter(
+            ((90.0 - boundary_lat_at(bottom, -180.0 + 360.0 * x / w)) / 180.0 * h
+             for x in range(w)), dtype=np.float64, count=w)
     inv2f = 1.0 / (2.0 * F)
-    for y in range(int(max(0.0, ys.min() - F - 2)), h):
-        u = np.clip((y + F - ys) * inv2f, 0.0, 1.0)
-        alpha = (u * u * (3.0 - 2.0 * u))[:, None]  # 0 above the line, 1 below it
-        out[y] = ((1.0 - alpha) * arr[y] + alpha * whole[y]).astype(np.uint8)
+    y_end = h if bottom is None else min(h, int(ys2.max()) + F + 3)
+    for y in range(int(max(0.0, ys.min() - F - 2)), y_end):
+        u = (y + F - ys) * inv2f
+        if bottom is not None:
+            u = np.minimum(u, (ys2 + F - y) * inv2f)  # 1 above, 0 below the bottom line
+        u = np.clip(u, 0.0, 1.0)
+        alpha = (u * u * (3.0 - 2.0 * u))[:, None]  # 0 above the top line, 1 inside
+        out[y] = ((1.0 - alpha) * out[y] + alpha * whole[y]).astype(np.uint8)
+
+
+def _apply_blackouts(out, blackouts, h, w):
+    """Round 26 (owner ruling 2026-12-09): no-photo military zones are filled PURE
+    BLACK - blur is never enough there. Applied after every blur region so blackout
+    always wins, and with hard edges on purpose: the black area is the message."""
+    for q in blackouts:
+        x0 = max(0, min(w, int((q['lonFrom'] + 180.0) / 360.0 * w)))
+        x1 = max(0, min(w, int((q['lonTo'] + 180.0) / 360.0 * w)))
+        y0 = max(0, min(h, int((90.0 - q['latTo']) / 180.0 * h)))
+        y1 = max(0, min(h, int((90.0 - q['latFrom']) / 180.0 * h)))
+        out[y0:y1, x0:x1] = 0
 
 
 def _row_span(region, height):
@@ -187,6 +269,7 @@ def _blend_rows(out, hi, lo, y, alpha_lo):
 
 def process_master(src_path, spec_path, out_path, quality=92):
     regions = parse_spec(spec_path)
+    blackouts = parse_blackouts(spec_path)
     t0 = time.time()
     img = Image.open(src_path)
     img.load()
@@ -249,8 +332,12 @@ def process_master(src_path, spec_path, out_path, quality=92):
     if blocks and blocks[-1]['y1'] < h and blocks[-1]['ov_down'] > 0:
         _fade_edge(out, arr, blocks[-1], top=False)
 
+    if blackouts:
+        _apply_blackouts(out, blackouts, h, w)
+
     Image.fromarray(out).save(out_path, 'JPEG', quality=quality)
-    print('processed %dx%d regions=%d -> %s (%.1fs)' % (w, h, total_regions, out_path, time.time() - t0))
+    print('processed %dx%d regions=%d blackouts=%d -> %s (%.1fs)'
+          % (w, h, total_regions, len(blackouts), out_path, time.time() - t0))
 
 
 def _fade_edge(out, arr, b, top):

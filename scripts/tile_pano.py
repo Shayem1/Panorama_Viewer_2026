@@ -78,7 +78,9 @@ def main(argv=None):
     if args.watermark:
         import publish_prep
         regions = publish_prep.parse_spec(args.spec)
-        stamped = stamp.stamp_tiles(os.path.join(args.out, meta['id']), regions, meta['faces'])
+        blackouts = publish_prep.parse_blackouts(args.spec)
+        stamped = stamp.stamp_tiles(os.path.join(args.out, meta['id']), regions, meta['faces'],
+                                    blackouts=blackouts)
     n_files = 0
     root = os.path.join(args.out, meta['id'])
     for dirpath, _, files in os.walk(root):

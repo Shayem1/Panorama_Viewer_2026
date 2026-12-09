@@ -129,3 +129,29 @@ Append an entry here whenever context is compressed: timestamp, block IDs (bN/mN
 - (2026-12-09, owner round 23) Zoom law ruling (Skyworks site owner): zoom percent is defined as 50deg / fov * 100 (fov 50 = 100 percent). fov clamp 12.5..90 deg replaces limit.traditional() - the density cap's floor moved with each device's pixel count, so the stated 400 percent cap would mean different zooms on different screens. 400 percent cap = fov 12.5. Wheel zoom anchored at the cursor (controls.scrollZoom:false + screenToCoordinates drift correction); buttons step 1.25x, wheel step 1.15x. Base view no-params open = ?yaw=154.81&pitch=-3.04&fov=20 (owner-picked showcase view); Home tweens there (easeInOutCubic, reduced-motion jumps). In-view controls (info/fullscreen/Home/zoom buttons/live counter) are built by viewer.js - the pipeline stub page stays untouched. Info panel copy states the coverage honesty: the source photo covers 360 x 150 degrees, the overhead cap is computer-filled as a separate step. Fullscreen animates the stage with cubic-bezier(.65,0,.35,1). Live A/B proof + lanes: Skyworks repo (vitest 421 / playwright 495 / lhci x2) green pre-deploy; site byte-mirror re-pinned (viewer.js 1fa85eb1.., style.css 8502e314..).
 - (2026-12-09, owner round 24) Zoom law amendment: the shipped 400%/fov-12.5 cap sat BELOW the old density cap's deepest zoom (~fov 4.3 on desktop) - owner caught it live. New cap 12.5x = fov 4.0 (deeper than the old cap was on every device); the readout is a multiplier (2.5x), not a percentage. Fullscreen: the view expands/contracts via pure-scale keyframes, no opacity fade. Info panel: dropped the copy the host page already carries (privacy line lives only on the page). Privacy extension (owner red-line annotation on the master photo): sunset-2165 privacy region switched from the lat -90..-35 nadir cap to a boundaryByLon skyline line (15 vertices, lat -12.9..+6.5, read off the owner's annotated master with a ~0.5deg upward safety bias): everything below the line blurred 96x down to the nadir, everything above stays original. publish_prep gains _process_boundary (per-column feathered fill) + boundary_lat_at; stamp labels by tile centre with the same line math; retires round 20 distant-sharp scope below the skyline; site privacy-note copy recut.
 - (2026-12-09, owner round 25 + incident) ROUND-24 TILING INCIDENT: the round-24 re-tile used the WRONG master - the repo test sample 'Extremely large panorama.jpg' (50956x25478) is a different panorama (owner identified it as the Lake Jindabyne sample; matches webroot/pano/dang-these-mountains-are-blue). The real processed master lived at the repo root as sunset-2165-processed.jpg (50948x25474 - the deployed pano.json src name/size); a 'processed*' filter missed it and the new --out name silently OVERWROTE it. Consequence: live production served Jindabyne tiles (stamped) from deploy 93f27bc6. Owner supplied the true master: 'D:\Pictures\Sorted folder\Panoramas\glenfield sunset 1.3gp.jpg' (50948x25474). Fix (round 25): reprocess from the true master; LESSONS: (1) verify the source identity BEFORE a re-tile (render/inspect one tile or preview band from the new processed file before stamping 8k files); (2) never overwrite the processed master path - write re-tile outputs to a new name; (3) the old good trees remain recoverable from prior Pages deployments (cfc0bcbf hosted the intact round-23 tree). Also round 25 rulings: boundary follows the near skyline in EVERY longitude sector (never below lat -1.5; owner viewer-view confirmation that the red line covers the residential band), blur reconstruction smoothed (gaussian-at-small-scale + bicubic return - the 96x BOX facets had stretched into flat slab mosaics in the low-pitch zones), max zoom extended to 25x = fov 2.0.
+- (2026-12-09, owner round 26) PRIVACY LADDER + MILITARY BLACKOUTS. Owner's ruling: the
+  round-25 flat skyline blur over-blurred the far band. New ladder (drawn on the owner's
+  viewer screenshot, read back with scripts/boundary_measure.py): above the RED line the
+  photo is original ("too far to show anything"); RED..YELLOW gets a lighter 24x blur
+  ("distance has already reduced quality, blur can be less intensive"); below YELLOW the
+  full 96x blur stays exactly as now. Extracted floors: red -19.6, yellow -31.9 at the
+  deepest longitudes; outside the drawn sector (lon -92..35) both lines ride the round-25
+  skyline curve so behaviour there is unchanged. Method lesson: the red line the owner
+  RE-DREW this round is the authority - the round-24 git line (dip -12.9) was a broken
+  digitisation and was NOT restored.
+  MILITARY NO-PHOTO ZONES: two facility complexes (owner: Holsworthy airfield + camp,
+  satellite picture supplied) must be FULLY BLACK - blur is never enough. Blackout boxes
+  (master contract coords): lon -156.5..-149.5 lat -2.5..+0.6 (airfield incl. its SE
+  clearing/depot) and lon -142.5..-133.5 lat -3.0..+0.6 (camp complex incl. its east
+  clearings). Placement method: bright-cluster detection in the TRUE master + visual
+  match with the satellite picture - NOT the military screenshot's projection: a nearly
+  flat skyline cannot anchor yaw, and the boundary_measure fit drifted ~6-9deg in lon
+  there (its lat/fov part was fine). Civilian whites at lon ~132 (city towers), ~158-166
+  (warehouse/intermodal roofs) and the lon ~171 quarry were found by the same detector
+  and deliberately NOT blacked out - only the two matched facility clusters are.
+  Process order: blackouts are applied after all blur fills (black always wins); hard
+  edges on purpose; blackout-centred tiles carry no stamp at all. Verified live-tree
+  witnesses: b16_23/b16_24 (airfield) and b16_29/b16_30 (camp) centre windows 100% black,
+  every stamp counter 0; b17_23 just below the airfield box keeps the privacy label and
+  the deep blur (ladder continues around the sites).
+

@@ -68,11 +68,26 @@ def cell_latlon(face, row, col, face_size, tile_px):
     return lat, lon
 
 
-def stamp_text_for_cell(regions, face, row, col, face_size, tile_px, default=DEFAULT_TEXT):
-    """One stamp text per tile, decided by the cell centre: a lat/lon band region matches
-    its band; a boundaryByLon region matches every centre BELOW the skyline line (owner
-    ruling 2026-12-09). The line math is publish_prep.boundary_lat_at, shared by contract."""
+def blackout_hit(blackouts, lat, lon):
+    """Centre-in-a-blackout test (round 26 owner ruling 2026-12-09)."""
+    for q in blackouts or ():
+        if q['latFrom'] <= lat <= q['latTo'] and q['lonFrom'] <= lon <= q['lonTo']:
+            return True
+    return False
+
+
+def stamp_text_for_cell(regions, face, row, col, face_size, tile_px, default=DEFAULT_TEXT,
+                        blackouts=None):
+    """One stamp text per tile, decided by the cell centre. Returns None when the cell
+    must not be stamped at all (inside a blackout zone - pure black carries no label).
+    A lat/lon band region matches its band; a boundaryByLon region matches every centre
+    BELOW its top line (owner ruling 2026-12-09) but, when it names a bottom line too,
+    only down to it - so a red/yellow ladder of regions labels both blurred bands while
+    the sharp band above the top line keeps the default mark (round 26). The line math
+    is publish_prep.boundary_lat_at, shared by contract."""
     lat, lon = cell_latlon(face, row, col, face_size, tile_px)
+    if blackouts and blackout_hit(blackouts, lat, lon):
+        return None
     boundary_lat_at = None
     for r in regions:
         b = r.get('boundaryByLon')
@@ -80,7 +95,9 @@ def stamp_text_for_cell(regions, face, row, col, face_size, tile_px, default=DEF
             if boundary_lat_at is None:
                 from publish_prep import boundary_lat_at  # cached in sys.modules after the first hit
             if lat < boundary_lat_at(b, lon):
-                return r.get('stampText') or default
+                bottom = r.get('boundaryBottomByLon')
+                if bottom is None or lat >= boundary_lat_at(bottom, lon):
+                    return r.get('stampText') or default
             continue
         if r['latFrom'] <= lat < r['latTo'] and r['lonFrom'] <= lon < r['lonTo']:
             return r.get('stampText') or default
@@ -121,10 +138,12 @@ def draw_stamp(img, text, tile_px):
     return _stamp_image(img, text, stamp_layout(text, tile_px))
 
 
-def stamp_tiles(base_dir, regions, faces_order=None, default=DEFAULT_TEXT):
+def stamp_tiles(base_dir, regions, faces_order=None, default=DEFAULT_TEXT, blackouts=None):
     """Stamp every tile of every z level plus the preview bands of a finished pano dir.
 
-    Returns the stamped file count (tiles + preview bands). No files are added or removed.
+    Tiles whose centre falls in a blackout zone are skipped entirely (round 26: pure
+    black carries no mark and no label). Returns the stamped file count (tiles +
+    preview bands). No files are added or removed.
     """
     with open(os.path.join(base_dir, 'pano.json'), encoding='utf-8') as fh:
         meta = json.load(fh)
@@ -149,7 +168,10 @@ def stamp_tiles(base_dir, regions, faces_order=None, default=DEFAULT_TEXT):
             if not m or m.group(1) not in FACE_CHARS:
                 continue
             face, row, col = m.group(1), int(m.group(2)), int(m.group(3))
-            text = stamp_text_for_cell(regions, face, row, col, face_size, tile_px, default)
+            text = stamp_text_for_cell(regions, face, row, col, face_size, tile_px, default,
+                                       blackouts=blackouts)
+            if text is None:
+                continue  # blackout tile: stays pure black, untouched
             path = os.path.join(zdir, fname)
             img = Image.open(path)
             out = _stamp_image(img, text, layout_for(text, tile_px))
@@ -164,7 +186,10 @@ def stamp_tiles(base_dir, regions, faces_order=None, default=DEFAULT_TEXT):
         band = h_px // 6
         order = meta.get('previewFaceOrder', 'bdflru')
         for idx, face in enumerate(order):
-            text = stamp_text_for_cell(regions, face, 0, 0, band, band, default)
+            text = stamp_text_for_cell(regions, face, 0, 0, band, band, default,
+                                       blackouts=blackouts)
+            if text is None:
+                continue
             strip = prev.crop((0, idx * band, w_px, (idx + 1) * band))
             stamped = _stamp_image(strip, text, layout_for(text, band))
             prev.paste(stamped, (0, idx * band))
