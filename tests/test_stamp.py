@@ -255,3 +255,89 @@ class TestBoundaryStamping(unittest.TestCase):
             lat_line_a = pp.boundary_lat_at(regions[0]['boundaryByLon'], lon_a)
             self.assertGreater(lat_a, lat_line_a)
 
+
+class TestLadderStampR26(unittest.TestCase):
+    """Owner ruling 2026-12-09 (round 26): the red/yellow ladder labels both blurred
+    bands (above red = original photo = default mark) and blackout zones carry NO
+    stamp at all - a label would be a lie about pure black."""
+
+    RED = [[-180.0, 30.0], [-120.0, 25.0], [-60.0, 20.0], [0.0, 25.0],
+           [60.0, 20.0], [120.0, 25.0], [180.0, 30.0]]
+    YELLOW = [[-180.0, 10.0], [-120.0, 5.0], [-60.0, 0.0], [0.0, -5.0],
+              [60.0, 0.0], [120.0, 5.0], [180.0, 10.0]]
+    BLACKOUTS = [{'lonFrom': 20.0, 'lonTo': 30.0, 'latFrom': -30.0, 'latTo': -20.0}]
+
+    def _spec_obj(self):
+        return {'regions': [
+            {'latFrom': -90, 'latTo': 90, 'blurFactor': 96,
+             'stampText': PRIVACY_TEXT, 'boundaryByLon': self.YELLOW},
+            {'latFrom': -90, 'latTo': 90, 'blurFactor': 24,
+             'stampText': PRIVACY_TEXT, 'boundaryByLon': self.RED,
+             'boundaryBottomByLon': self.YELLOW},
+        ], 'blackouts': self.BLACKOUTS}
+
+    def test_ladder_and_blackout_cell_rule(self):
+        """Scan an 8x8 f-face grid; every cell's stamp text must match the ruling:
+        inside blackout -> no stamp; below yellow -> privacy; red..yellow -> privacy;
+        above red -> default."""
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, 'spec.json')
+            with open(p, 'w', encoding='utf-8') as f:
+                json.dump(self._spec_obj(), f)
+            regions = pp.parse_spec(p)
+            blackouts = pp.parse_blackouts(p)
+            n = 0
+            for row in range(8):
+                for col in range(8):
+                    lat, lon = stamp.cell_latlon('f', row, col, 4096, 512)
+                    got = stamp.stamp_text_for_cell(regions, 'f', row, col, 4096, 512,
+                                                    blackouts=blackouts)
+                    in_black = any(q['latFrom'] <= lat <= q['latTo'] and
+                                   q['lonFrom'] <= lon <= q['lonTo'] for q in blackouts)
+                    yel = pp.boundary_lat_at(self.YELLOW, lon)
+                    red = pp.boundary_lat_at(self.RED, lon)
+                    if in_black:
+                        want = None
+                    elif lat < yel or lat < red:
+                        want = PRIVACY_TEXT
+                    else:
+                        want = DEFAULT_TEXT
+                    self.assertEqual(got, want,
+                                     'cell lat=%.1f lon=%.1f: want %r got %r' % (lat, lon, want, got))
+                    n += 1
+            self.assertEqual(n, 64)
+
+    def test_stamp_tiles_skips_blackout_cells(self):
+        """A tile whose centre sits in a blackout is left byte-identical (pure black
+        survives); its neighbour gets the normal mark."""
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, 'spec.json')
+            with open(p, 'w', encoding='utf-8') as f:
+                json.dump(self._spec_obj(), f)
+            regions = pp.parse_spec(p)
+            blackouts = pp.parse_blackouts(p)
+
+            base = os.path.join(td, 'pano')
+            z1 = os.path.join(base, 'tiles', 'z1')
+            os.makedirs(z1)
+            with open(os.path.join(base, 'pano.json'), 'w', encoding='utf-8') as f:
+                json.dump({'id': 'test', 'tilePx': 512,
+                           'levels': [{'size': 512, 'tileCount': 1}, {'size': 1024, 'tileCount': 2}],
+                           'faces': ['f', 'r', 'b', 'l', 'u', 'd']}, f)
+            # f-face z1: 2x2 grid. (1,1) centre lat ~ -26.6 lon ~ +26.6 -> inside the
+            # blackout. (0,0) centre lat ~ +26.6 lon ~ -26.6 -> above red -> default.
+            blk_lat, blk_lon = stamp.cell_latlon('f', 1, 1, 1024, 512)
+            self.assertTrue(any(q['latFrom'] <= blk_lat <= q['latTo'] and
+                                q['lonFrom'] <= blk_lon <= q['lonTo'] for q in blackouts))
+            _dark_master(os.path.join(z1, 'f1_1.jpg'), 512, 512)
+            _dark_master(os.path.join(z1, 'f0_0.jpg'), 512, 512)
+            before = {n: open(os.path.join(z1, n), 'rb').read() for n in ('f1_1.jpg', 'f0_0.jpg')}
+
+            count = stamp.stamp_tiles(base, regions, blackouts=blackouts)
+            self.assertEqual(count, 1, 'exactly the non-blackout tile may be stamped')
+            self.assertEqual(open(os.path.join(z1, 'f1_1.jpg'), 'rb').read(), before['f1_1.jpg'],
+                             'blackout tile was stamped - it must stay pure black')
+            self.assertNotEqual(open(os.path.join(z1, 'f0_0.jpg'), 'rb').read(), before['f0_0.jpg'])
+            after = np.asarray(Image.open(os.path.join(z1, 'f0_0.jpg')).convert('RGB'))
+            self.assertGreater(_bright_in_box(after), 20, 'neighbour tile lost its ownership mark')
+

@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'scripts'))
 
@@ -119,29 +119,59 @@ class TestPublishPrep(unittest.TestCase):
     def test_shipped_sunset_2165_spec_parses(self):
         regions = pp.parse_spec(os.path.join(os.path.dirname(__file__), '..', 'scripts',
                                              'publish_specs', 'sunset-2165.json'))
-        # Owner ruling 2026-12-09 (round 24): the privacy band follows the near skyline
-        # lon by lon (boundaryByLon, read off the owner's annotated master with a ~0.5deg
-        # upward safety bias). Everything below the line is blurred, to the nadir;
-        # everything above it stays as the original photograph. This supersedes the
-        # round-20 lat -90..-35 nadir-cap scope BELOW the skyline; the round-20
-        # distant-sharp principle survives ABOVE the line.
-        self.assertEqual(len(regions), 1)
-        r = regions[0]
-        self.assertEqual((r['latFrom'], r['latTo'], r['blurFactor']), (-90.0, 90.0, 96))
-        self.assertEqual(r['stampText'], 'BLURRED FOR PRIVACY')
-        b = r['boundaryByLon']
-        self.assertGreaterEqual(len(b), 12)
-        self.assertEqual(b[0][0], -180.0)
-        self.assertEqual(b[-1][0], 180.0)
-        self.assertTrue(all(-90.0 <= lat <= 90.0 for _, lat in b))
-        # Round 25 (owner 2026-12-09, viewer-view confirmation): the line follows the
-        # near skyline in EVERY longitude sector - it never dips below lat -1.5 - and
-        # rises over the western ridge/treeline (up to +6.5). The round-24 reading that
-        # let the line dip to -12.9 left developed land sharp; the owner ruled that the
-        # blur must cover everything below the skyline.
-        self.assertGreaterEqual(min(lat for _, lat in b), -1.5)
-        self.assertTrue(all(lat >= -1.5 for _, lat in b))
-        self.assertGreaterEqual(max(lat for _, lat in b), 6.0)
+        # Owner ruling 2026-12-09 (round 26): three-zone ladder read off the owner's
+        # annotated viewer view (boundary_measure calibration), with a +0.4deg safety
+        # bias toward the blur side:
+        #   above the red line  -> original photograph (too far to reveal anything);
+        #   red..yellow         -> LIGHT 24x blur (distance already lowers quality);
+        #   below yellow        -> full 96x blur (unchanged from round 25);
+        # outside the drawn sector (lon -92..35) the lines sit on the round-25 skyline
+        # curve, so behaviour there stays exactly as round 25 shipped.
+        # Plus two blackout rectangles for the no-photo military facilities (found in
+        # the master by bright-cluster detection, visually matched to the owner's
+        # satellite picture): blur is not enough there - they are filled pure black.
+        self.assertEqual(len(regions), 2)
+        deep, light = regions
+        self.assertEqual((deep['latFrom'], deep['latTo'], deep['blurFactor']), (-90.0, 90.0, 96))
+        self.assertEqual(deep['stampText'], 'BLURRED FOR PRIVACY')
+        self.assertIsNone(deep['boundaryBottomByLon'])
+        self.assertEqual((light['blurFactor'], light['stampText']), (24, 'BLURRED FOR PRIVACY'))
+        self.assertEqual(light['boundaryBottomByLon'], deep['boundaryByLon'],
+                         'the light band bottom must be exactly the deep band top')
+
+        yellow = deep['boundaryByLon']
+        red = light['boundaryByLon']
+        for b in (yellow, red):
+            self.assertEqual(b[0][0], -180.0)
+            self.assertEqual(b[-1][0], 180.0)
+            self.assertTrue(all(-90.0 <= lat <= 90.0 for _, lat in b))
+        # Outside the drawn sector both lines ride the round-25 skyline curve.
+        self.assertEqual((red[0][1], red[-1][1]), (1.1, 1.1))
+        self.assertIn([-105.0, 6.5], red)
+        # The drawn sector: red dips to about -19 (measured -19.6, +0.4 bias),
+        # yellow to about -32; both must stay inside the owner's drawn corridor.
+        red_min = min(lat for _, lat in red)
+        yellow_min = min(lat for _, lat in yellow)
+        self.assertTrue(-21.0 <= red_min <= -17.0, 'red line floor moved off the ruling (%.1f)' % red_min)
+        self.assertTrue(-33.5 <= yellow_min <= -28.0, 'yellow line floor moved off the ruling (%.1f)' % yellow_min)
+        # nesting everywhere (parse already checks per-vertex; scan a dense grid too)
+        for lon in range(-180, 181, 5):
+            self.assertGreaterEqual(pp.boundary_lat_at(red, lon),
+                                    pp.boundary_lat_at(yellow, lon) - 1e-9)
+
+        # Blackout zones: exactly the two military facilities, positioned where the
+        # feature detection put them (west sector, near the skyline band).
+        blackouts = pp.parse_blackouts(os.path.join(os.path.dirname(__file__), '..', 'scripts',
+                                                    'publish_specs', 'sunset-2165.json'))
+        self.assertEqual(len(blackouts), 2)
+        for q in blackouts:
+            self.assertTrue(-158.0 <= q['lonFrom'] < q['lonTo'] <= -133.0,
+                            'blackout lon window %s..%s' % (q['lonFrom'], q['lonTo']))
+            self.assertTrue(-4.5 <= q['latFrom'] and q['latTo'] <= 1.5,
+                            'blackout lat window %s..%s' % (q['latFrom'], q['latTo']))
+        # the two sites are separate boxes with forest between them
+        boxes = sorted(blackouts, key=lambda q: q['lonFrom'])
+        self.assertLess(boxes[0]['lonTo'], boxes[1]['lonFrom'])
 
 
 class TestRowSpanTiling(unittest.TestCase):
@@ -302,4 +332,148 @@ class TestBoundaryPrivacy(unittest.TestCase):
                 return float(np.abs(np.diff(band, axis=0)).mean())
             self.assertLess(row_jump(out), 0.85 * row_jump(ref),
                             'the boundary join must be feathered, not a hard seam')
+
+
+class TestLadderR26(unittest.TestCase):
+    """Owner ruling 2026-12-09 (round 26): the privacy zone is a three-zone ladder.
+    ABOVE the red line (boundaryByLon) stays the original photo (too far to show
+    anything); between red and the new YELLOW line (boundaryBottomByLon) the blur is
+    LIGHTER (distance already lowers quality); below yellow the full 96x blur stays.
+    Plus: blackout rectangles are filled fully black - blur is not enough there."""
+
+    RED = [[-180.0, 30.0], [-120.0, 25.0], [-60.0, 20.0], [0.0, 25.0],
+           [60.0, 20.0], [120.0, 25.0], [180.0, 30.0]]
+    YELLOW = [[-180.0, 10.0], [-120.0, 5.0], [-60.0, 0.0], [0.0, -5.0],
+              [60.0, 0.0], [120.0, 5.0], [180.0, 10.0]]
+
+    def _spec(self, tmpdir, obj):
+        path = os.path.join(tmpdir, 'spec.json')
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(obj, f)
+        return path
+
+    def _ladder(self):
+        return [
+            {'latFrom': -90, 'latTo': 90, 'blurFactor': 96,
+             'stampText': 'BLURRED FOR PRIVACY', 'boundaryByLon': self.YELLOW},
+            {'latFrom': -90, 'latTo': 90, 'blurFactor': 24,
+             'stampText': 'BLURRED FOR PRIVACY', 'boundaryByLon': self.RED,
+             'boundaryBottomByLon': self.YELLOW},
+        ]
+
+    def test_parse_ladder_bottom_boundary(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = self._spec(td, {'regions': self._ladder()})
+            regions = pp.parse_spec(p)
+            light = [r for r in regions if r.get('boundaryBottomByLon')]
+            self.assertEqual(len(light), 1, 'light region must keep its bottom boundary')
+            self.assertEqual(light[0]['boundaryBottomByLon'], self.YELLOW)
+            # deep (lower top mean) must be processed first
+            self.assertEqual(regions[0]['boundaryByLon'], self.YELLOW)
+
+    def test_parse_rejects_crossed_ladder(self):
+        bad = self._ladder()
+        bad[1]['boundaryBottomByLon'] = [[-180.0, 5.0], [-120.0, 0.0], [-60.0, -5.0],
+                                         [0.0, 30.0],  # above the red line's 25 at lon 0: crossed
+                                         [60.0, -5.0], [120.0, 0.0], [180.0, 5.0]]
+        with tempfile.TemporaryDirectory() as td:
+            p = self._spec(td, {'regions': bad})
+            self.assertRaises(ValueError, pp.parse_spec, p)
+
+    def test_ladder_zones_sharp_light_deep(self):
+        h, w = 320, 640
+        rng = np.random.default_rng(11)
+        base = np.zeros((h, w, 3), dtype=np.uint8)
+        for by in range(0, h, 40):                      # 40px coarse blocks: visible at 24x,
+            for bx in range(0, w, 40):                  # obliterated at 96x
+                v = int(rng.integers(30, 230))
+                base[by:by + 40, bx:bx + 40] = v
+        with tempfile.TemporaryDirectory() as td:
+            src = os.path.join(td, 'master.jpg')
+            dst = os.path.join(td, 'out.jpg')
+            refpath = os.path.join(td, 'ref.jpg')
+            Image.fromarray(base).save(src, 'JPEG', quality=98)
+            Image.open(src).save(refpath, 'JPEG', quality=98)
+            spec = self._spec(td, {'regions': self._ladder()})
+            pp.process_master(src, spec, dst, quality=98)
+            out = np.asarray(Image.open(dst))
+            ref = np.asarray(Image.open(refpath))
+            decoded = np.asarray(Image.open(src))       # the exact array process_master reads
+
+            x = int((0.0 + 180.0) / 360.0 * w)          # column at lon 0
+            red_row = int((90.0 - 25.0) / 180.0 * h)    # red @ lon 0 = lat 25
+            yel_row = int((90.0 + 5.0) / 180.0 * h)     # yellow @ lon 0 = lat -5
+            F = max(8, min(48, h // 40))                # feather half-window
+
+            def luma(a, y0, y1):
+                band = a[y0:y1, x - 40:x + 40].astype(np.float64)
+                return band @ np.array([0.299, 0.587, 0.114])
+
+            def full_fill(factor):
+                small = Image.fromarray(decoded).resize(
+                    (max(1, w // factor), max(1, h // factor)), Image.BOX)
+                small = small.filter(ImageFilter.GaussianBlur(radius=min(1.0, max(0.25, factor / 96.0))))
+                return np.asarray(small.resize((w, h), Image.BILINEAR))
+
+            light_full = full_fill(24)
+            deep_full = full_fill(96)
+
+            # 1) above red: untouched master chain
+            above_out = out[red_row - F - 30:red_row - F - 4, x - 20:x + 20].astype(np.int64)
+            above_ref = ref[red_row - F - 30:red_row - F - 4, x - 20:x + 20].astype(np.int64)
+            self.assertLessEqual(int(np.abs(above_out - above_ref).max()), 2,
+                                 'the sharp band (above the red line) must be the original photo')
+
+            # 2) light band == the independent 24x fill (luma mean; JPEG chroma noise allowed)
+            m_light = float(np.abs(luma(out, red_row + F + 12, red_row + F + 40)
+                                   - luma(light_full, red_row + F + 12, red_row + F + 40)).mean())
+            self.assertLess(m_light, 3.5, 'light band is not the 24x fill (mean %.2f)' % m_light)
+
+            # 3) deep band == the independent 96x fill, below yellow
+            m_deep = float(np.abs(luma(out, yel_row + F + 12, yel_row + F + 40)
+                                  - luma(deep_full, yel_row + F + 12, yel_row + F + 40)).mean())
+            self.assertLess(m_deep, 3.5, 'deep band is not the 96x fill (mean %.2f)' % m_deep)
+
+            # 4) just below yellow the deep fill rules - the light fill leaked past
+            #    its bottom boundary if this reads light instead of deep
+            leak_out = luma(out, yel_row + F + 4, yel_row + F + 16)
+            m_leak_light = float(np.abs(leak_out - luma(light_full, yel_row + F + 4, yel_row + F + 16)).mean())
+            m_leak_deep = float(np.abs(leak_out - luma(deep_full, yel_row + F + 4, yel_row + F + 16)).mean())
+            self.assertLess(m_leak_deep, m_leak_light,
+                            'rows below yellow lean light (light-diff %.2f deep-diff %.2f) - '
+                            'the light fill leaked past the bottom boundary' % (m_leak_light, m_leak_deep))
+
+            # 5) the two blurred states must genuinely differ (the ruling's whole point)
+            m_zones = float(np.abs(luma(light_full, red_row + F + 12, red_row + F + 40)
+                                   - luma(deep_full, yel_row + F + 12, yel_row + F + 40)).mean())
+            self.assertGreater(m_zones, 5.0, '24x and 96x fills are not visibly different zones')
+            print('MEASURED r26 ladder: m_light=%.2f m_deep=%.2f leak_light=%.2f leak_deep=%.2f zone_diff=%.2f'
+                  % (m_light, m_deep, m_leak_light, m_leak_deep, m_zones))
+
+    def test_blackout_pure_black_overrides_ladder(self):
+        h, w = 320, 640
+        rng = np.random.default_rng(13)
+        img = Image.fromarray(rng.integers(0, 255, size=(h, w, 3), dtype=np.uint8))
+        blackouts = [
+            {'lonFrom': 10.0, 'lonTo': 30.0, 'latFrom': -40.0, 'latTo': -20.0},   # deep zone
+            {'lonFrom': 100.0, 'lonTo': 110.0, 'latFrom': -8.0, 'latTo': 2.0},    # light zone
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            src = os.path.join(td, 'master.jpg')
+            dst = os.path.join(td, 'out.jpg')
+            img.save(src, 'JPEG', quality=98)
+            spec = self._spec(td, {'regions': self._ladder(), 'blackouts': blackouts})
+            pp.process_master(src, spec, dst, quality=98)
+            out = np.asarray(Image.open(dst))
+            for q in blackouts:
+                x0 = int((q['lonFrom'] + 180.0) / 360.0 * w)
+                x1 = int((q['lonTo'] + 180.0) / 360.0 * w)
+                y0 = int((90.0 - q['latTo']) / 180.0 * h)
+                y1 = int((90.0 - q['latFrom']) / 180.0 * h)
+                core = out[y0 + 6:y1 - 6, x0 + 6:x1 - 6]
+                self.assertLessEqual(int(core.max()), 4,
+                                     'blackout zone not pure black (JPEG ringing bound), max %d' % core.max())
+            # parse also exposes blackouts
+            p = self._spec(td, {'regions': self._ladder(), 'blackouts': blackouts})
+            self.assertEqual(pp.parse_blackouts(p), blackouts)
 
