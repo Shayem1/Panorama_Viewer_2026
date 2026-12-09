@@ -16,7 +16,7 @@ import math
 import time
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
 Image.MAX_IMAGE_PIXELS = None
 
@@ -110,7 +110,15 @@ def _process_boundary(arr, out, region, h, w):
     smoothstep window per column so no hard skyline seam can show. `out` is modified in
     place. Unlike the band machinery this covers everything below the line, to -90."""
     factor = region['blurFactor']
-    whole = _processed_block(arr, 0, h, 0, w, factor)
+    # Owner round 25 (2026-12-09): the fill smooths at the small scale before the
+    # bilinear return, so the 96x BOX cell facets cannot stand as hard edges. In the
+    # low-pitch zones the cube re-projection was stretching those facets into a
+    # tile-scale mosaic of flat slabs (the glitch the owner saw zoomed into the nadir
+    # band). The gaussian runs here, boundary-only: a single whole-frame block, so no
+    # join-window phase effects, and the plain lat/lon band machinery stays untouched.
+    small = Image.fromarray(arr).resize((max(1, w // factor), max(1, h // factor)), Image.BOX)
+    small = small.filter(ImageFilter.GaussianBlur(radius=1.0))
+    whole = np.asarray(small.resize((w, h), Image.BILINEAR))
     F = max(8, min(BLEND_CAP, h // 40))
     boundary = region['boundaryByLon']
     ys = np.fromiter(

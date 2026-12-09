@@ -14,16 +14,15 @@
      ZOOM LAW (owner's numbers): the readout is a multiplier, 1x = fov 50 (the
      standard view); multiplier = 50 / fov(deg), shown like "2.5x" - a multiplier,
      not a percentage (round 24). fov 90 is the widest view (about 0.6x).
-     ROUND 24 CAP: deepest zoom is 12.5x = fov 4.0. The earlier 400%/fov-12.5 cap
-     sat SHORTER than the old viewer could zoom (its density cap bottomed out near
-     fov 4.3 on desktop), which the owner caught on the live site. fov 4.0 is deeper
-     than that cap was on any device. The old traditional() density cap stays retired:
-     its floor moved with each device's pixel count, so one stated zoom meant
-     different things on different screens. */
+     CAP (round 24 set 12.5x = fov 4.0, after the original 400%/fov-12.5 cap proved
+      shallower than the old viewer's reach; owner round 25 extended it): deepest zoom
+      is 25x = fov 2.0. The old traditional() density cap stays retired: its floor moved
+      with each device's pixel count, so one stated zoom meant different things on
+      different screens. */
   var BASE_YAW = 154.81;    // URL degrees (east +)
   var BASE_PITCH = -3.04;   // URL degrees (north/up +)
   var BASE_FOV = 20;        // degrees, vertical field of view
-  var FOV_MIN = 4.0;        // fov at the 12.5x zoom cap (owner round 24)
+  var FOV_MIN = 2.0;        // fov at the 25x zoom cap (owner round 25)
   var FOV_MAX = 90;         // widest view
   var ZOOM_UNIT_FOV = 50;   // the fov that reads as 1x
   var WHEEL_STEP = 1.15;    // fov ratio per wheel event
@@ -351,7 +350,7 @@
       '<p>The photo covers 360 degrees all the way around you, but only 150 degrees up and down, ' +
       'not a full 180. The area straight overhead is not part of the photo: a computer filled it ' +
       'in as a separate step.</p>' +
-      '<p>Zoom is a multiplier: 1x is the standard view, 12.5x is the closest you can get. Scroll ' +
+      '<p>Zoom is a multiplier: 1x is the standard view, 25x is the closest you can get. Scroll ' +
       'the wheel over the spot you want to move into, drag to look around, or use the buttons. The ' +
       'address bar always holds the exact view you are in - copy it to share it.</p>';
     var closeBtn = document.createElement('button');

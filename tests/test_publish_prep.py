@@ -134,10 +134,14 @@ class TestPublishPrep(unittest.TestCase):
         self.assertEqual(b[0][0], -180.0)
         self.assertEqual(b[-1][0], 180.0)
         self.assertTrue(all(-90.0 <= lat <= 90.0 for _, lat in b))
-        # Shape witness: deepest dip in the rail-corridor sector (lon 40.7, lat -12.9),
-        # highest rise over the western ridge/treeline (lat +6.5).
+        # Round 25 (owner 2026-12-09, viewer-view confirmation): the line follows the
+        # near skyline in EVERY longitude sector - it never dips below lat -1.5 - and
+        # rises over the western ridge/treeline (up to +6.5). The round-24 reading that
+        # let the line dip to -12.9 left developed land sharp; the owner ruled that the
+        # blur must cover everything below the skyline.
+        self.assertGreaterEqual(min(lat for _, lat in b), -1.5)
+        self.assertTrue(all(lat >= -1.5 for _, lat in b))
         self.assertGreaterEqual(max(lat for _, lat in b), 6.0)
-        self.assertLessEqual(min(lat for _, lat in b), -12.0)
 
 
 class TestRowSpanTiling(unittest.TestCase):
