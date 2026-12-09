@@ -219,3 +219,39 @@ class TestDrawStamp(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestBoundaryStamping(unittest.TestCase):
+    """Owner ruling 2026-12-09: a boundaryByLon region labels every tile whose CENTRE
+    falls below the skyline line - the same centre rule the lat/lon bands use, and the
+    line math is publish_prep.boundary_lat_at (cross-file contract, proven here)."""
+
+    SPEC = {'regions': [{'latFrom': -90, 'latTo': 90, 'blurFactor': 8,
+                         'stampText': PRIVACY_TEXT,
+                         'boundaryByLon': [[-180.0, 1.1], [0.0, -5.0], [180.0, 1.1]]}]}
+
+    def test_centre_below_and_above_the_line(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, 'spec.json')
+            with open(p, 'w', encoding='utf-8') as f:
+                json.dump(self.SPEC, f)
+            regions = pp.parse_spec(p)
+
+            def text_for(face, row, col):
+                lat, lon = stamp.cell_latlon(face, row, col, 1024, 512)
+                return stamp.stamp_text_for_cell(regions, face, row, col, 1024, 512), lat, lon
+
+            # f-face row 1 col 1: centre lat ~ -23 lon ~ +26 -> below the line (-5-ish)
+            t_below, lat_b, lon_b = text_for('f', 1, 1)
+            self.assertEqual(t_below, PRIVACY_TEXT, 'centre below the line: lat=%.1f lon=%.1f' % (lat_b, lon_b))
+
+            # f-face row 0 col 0: centre lat ~ +23 -> above the line -> default mark
+            t_above, lat_a, lon_a = text_for('f', 0, 0)
+            self.assertEqual(t_above, DEFAULT_TEXT, 'centre above the line: lat=%.1f lon=%.1f' % (lat_a, lon_a))
+
+            # The two centres straddle the line consistently with publish_prep's own math:
+            lat_line_b = pp.boundary_lat_at(regions[0]['boundaryByLon'], lon_b)
+            self.assertLess(lat_b, lat_line_b)
+            lat_line_a = pp.boundary_lat_at(regions[0]['boundaryByLon'], lon_a)
+            self.assertGreater(lat_a, lat_line_a)
+

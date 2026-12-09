@@ -69,9 +69,19 @@ def cell_latlon(face, row, col, face_size, tile_px):
 
 
 def stamp_text_for_cell(regions, face, row, col, face_size, tile_px, default=DEFAULT_TEXT):
-    """One stamp text per tile, decided by the cell centre (lat band, then lon band)."""
+    """One stamp text per tile, decided by the cell centre: a lat/lon band region matches
+    its band; a boundaryByLon region matches every centre BELOW the skyline line (owner
+    ruling 2026-12-09). The line math is publish_prep.boundary_lat_at, shared by contract."""
     lat, lon = cell_latlon(face, row, col, face_size, tile_px)
+    boundary_lat_at = None
     for r in regions:
+        b = r.get('boundaryByLon')
+        if b is not None:
+            if boundary_lat_at is None:
+                from publish_prep import boundary_lat_at  # cached in sys.modules after the first hit
+            if lat < boundary_lat_at(b, lon):
+                return r.get('stampText') or default
+            continue
         if r['latFrom'] <= lat < r['latTo'] and r['lonFrom'] <= lon < r['lonTo']:
             return r.get('stampText') or default
     return default
