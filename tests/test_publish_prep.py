@@ -119,59 +119,55 @@ class TestPublishPrep(unittest.TestCase):
     def test_shipped_sunset_2165_spec_parses(self):
         regions = pp.parse_spec(os.path.join(os.path.dirname(__file__), '..', 'scripts',
                                              'publish_specs', 'sunset-2165.json'))
-        # Owner ruling 2026-12-09 (round 26): three-zone ladder read off the owner's
-        # annotated viewer view (boundary_measure calibration), with a +0.4deg safety
-        # bias toward the blur side:
-        #   above the red line  -> original photograph (too far to reveal anything);
-        #   red..yellow         -> LIGHT 24x blur (distance already lowers quality);
-        #   below yellow        -> full 96x blur (unchanged from round 25);
-        # outside the drawn sector (lon -92..35) the lines sit on the round-25 skyline
-        # curve, so behaviour there stays exactly as round 25 shipped.
-        # Plus two blackout rectangles for the no-photo military facilities (found in
-        # the master by bright-cluster detection, visually matched to the owner's
-        # satellite picture): blur is not enough there - they are filled pure black.
-        self.assertEqual(len(regions), 2)
-        deep, light = regions
-        self.assertEqual((deep['latFrom'], deep['latTo'], deep['blurFactor']), (-90.0, 90.0, 96))
-        self.assertEqual(deep['stampText'], 'BLURRED FOR PRIVACY')
-        self.assertIsNone(deep['boundaryBottomByLon'])
-        self.assertEqual((light['blurFactor'], light['stampText']), (24, 'BLURRED FOR PRIVACY'))
-        self.assertEqual(light['boundaryBottomByLon'], deep['boundaryByLon'],
-                         'the light band bottom must be exactly the deep band top')
-
-        yellow = deep['boundaryByLon']
-        red = light['boundaryByLon']
-        for b in (yellow, red):
-            self.assertEqual(b[0][0], -180.0)
-            self.assertEqual(b[-1][0], 180.0)
-            self.assertTrue(all(-90.0 <= lat <= 90.0 for _, lat in b))
-        # Outside the drawn sector both lines ride the round-25 skyline curve.
-        self.assertEqual((red[0][1], red[-1][1]), (1.1, 1.1))
-        self.assertIn([-105.0, 6.5], red)
-        # The drawn sector: red dips to about -19 (measured -19.6, +0.4 bias),
-        # yellow to about -32; both must stay inside the owner's drawn corridor.
-        red_min = min(lat for _, lat in red)
-        yellow_min = min(lat for _, lat in yellow)
-        self.assertTrue(-21.0 <= red_min <= -17.0, 'red line floor moved off the ruling (%.1f)' % red_min)
-        self.assertTrue(-33.5 <= yellow_min <= -28.0, 'yellow line floor moved off the ruling (%.1f)' % yellow_min)
-        # nesting everywhere (parse already checks per-vertex; scan a dense grid too)
-        for lon in range(-180, 181, 5):
-            self.assertGreaterEqual(pp.boundary_lat_at(red, lon),
-                                    pp.boundary_lat_at(yellow, lon) - 1e-9)
-
-        # Blackout zones: exactly the two military facilities, positioned where the
-        # feature detection put them (west sector, near the skyline band).
         blackouts = pp.parse_blackouts(os.path.join(os.path.dirname(__file__), '..', 'scripts',
                                                     'publish_specs', 'sunset-2165.json'))
+        # Owner ruling 2026-12-09 (round 27, the literal script ruling): the annotated
+        # master IS the spec. A series of red CIRCLES read off the master canvas becomes
+        # ONE blur boundary (connected left-to-right, finished HORIZONTALLY to both
+        # borders); everything below it is blurred 96x, everything above it stays the
+        # original photo. The round-26 sharp/light/deep ladder is retired by this
+        # ruling. The red SQUARES become the blackout rects at EXACTLY their drawn
+        # size (owner: the round-26 boxes were "2x larger than what they should be").
+        # The owner's 19 circles are pinned vertex-exact below; re-cut this pin only
+        # from a NEW owner annotation (the owner removed the lon +129.24 mark this
+        # round and ruled its neighbours join directly).
+        line = [[-180.0, -15.03], [-179.64, -15.03], [-179.10, -16.56], [-174.24, -11.52],
+                [-138.60, -17.82], [-132.93, -17.64], [-127.17, -21.06], [-120.33, -24.21],
+                [-117.72, -25.83], [-100.62, -18.09], [-92.16, -15.66], [-7.20, -17.28],
+                [29.97, -32.58], [93.78, -30.69], [114.03, -22.86], [145.71, -25.29],
+                [157.59, -27.54], [167.04, -20.79], [177.30, -19.26], [178.83, -15.30],
+                [180.0, -15.30]]
+        boxes = [{'latFrom': -1.08, 'latTo': 0.0, 'lonFrom': -139.50, 'lonTo': -136.26},
+                 {'latFrom': -0.72, 'latTo': 0.18, 'lonFrom': -127.44, 'lonTo': -121.86}]
+
+        self.assertEqual(len(regions), 1, 'the round-27 shipped spec is a single blur region')
+        r = regions[0]
+        self.assertEqual((r['latFrom'], r['latTo'], r['blurFactor']), (-90.0, 90.0, 96))
+        self.assertEqual(r['stampText'], 'BLURRED FOR PRIVACY')
+        self.assertIsNone(r.get('boundaryBottomByLon'),
+                         'the round-26 ladder is retired: no bottom boundary in the shipped spec')
+        b = r['boundaryByLon']
+        self.assertEqual(b, line, 'the boundary line drifted off the owner-drawn circles')
+
+        lats = [lat for _, lat in b]
+        self.assertTrue(all(-40.0 <= lat <= 5.0 for lat in lats))
+        self.assertAlmostEqual(b[0][1], b[1][1], places=2,
+                               msg='left border finish must be horizontal at the first circle')
+        self.assertAlmostEqual(b[-1][1], b[-2][1], places=2,
+                               msg='right border finish must be horizontal at the last circle')
+        self.assertLess(min(lats), max(lats), 'the line must be the drawn wavy series, not flat')
+
+        # Blackout zones: exactly the two drawn red squares (west sector, near the
+        # skyline) at their drawn size - small (max ~7deg lon x 1.8deg lat), separate.
         self.assertEqual(len(blackouts), 2)
-        for q in blackouts:
-            self.assertTrue(-158.0 <= q['lonFrom'] < q['lonTo'] <= -133.0,
-                            'blackout lon window %s..%s' % (q['lonFrom'], q['lonTo']))
-            self.assertTrue(-4.5 <= q['latFrom'] and q['latTo'] <= 1.5,
-                            'blackout lat window %s..%s' % (q['latFrom'], q['latTo']))
-        # the two sites are separate boxes with forest between them
-        boxes = sorted(blackouts, key=lambda q: q['lonFrom'])
-        self.assertLess(boxes[0]['lonTo'], boxes[1]['lonFrom'])
+        got = sorted(blackouts, key=lambda q: q['lonFrom'])
+        self.assertEqual(got, boxes, 'the blackout rects drifted off the drawn red squares')
+        for q in got:
+            self.assertLessEqual(q['lonTo'] - q['lonFrom'], 7.0,
+                                 'blackout lon span %.1f exceeds the drawn square' % (q['lonTo'] - q['lonFrom']))
+            self.assertLessEqual(q['latTo'] - q['latFrom'], 1.8,
+                                 'blackout lat span %.1f exceeds the drawn square' % (q['latTo'] - q['latFrom']))
+        self.assertLess(got[0]['lonTo'], got[1]['lonFrom'], 'the two sites must stay separate boxes')
 
 
 class TestRowSpanTiling(unittest.TestCase):

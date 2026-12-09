@@ -131,15 +131,18 @@ python scripts\tile_pano.py processed.jpg --engine hugin --watermark --spec scri
 
 `publish_prep` reads a region spec JSON: plain lat/lon rectangles, and/or `boundaryByLon`
 privacy lines. A privacy line region blurs everything below it (to -90); when a region also
-names `boundaryBottomByLon`, it blurs only the band between its two lines - so a stack of two
-line regions builds a blur ladder (owner ruling 2026-12-09, round 26: above the top line the
-photo stays original because the land is too far to reveal anything, the middle band gets a
-light blur because distance already lowers its quality, and the deep band keeps the full 96x
-blur). `scripts/boundary_measure.py` reads a drawn line off a viewer screenshot back into
-master lat/lon, so the spec is a faithful record of an owner's annotated view. Spec
-`blackouts` rectangles are filled fully black after every blur region (no-photo military
-sites - blur is never enough there), and their tiles carry no stamp at all. Joins between
-zones are feathered per column so no seam shows. `--watermark` then stamps every tile and every preview
+names `boundaryBottomByLon`, it blurs only the band between its two lines (a blur ladder -
+supported machinery). The shipped sunset-2165 spec follows the owner's round-27 ruling: ONE
+blur line built from the red circles the owner drew on the full panorama frame - connected
+left to right, finished horizontally to both borders; everything below is 96x-blurred,
+everything above stays the original photo. Spec `blackouts` rectangles are filled fully
+black after every blur region (no-photo military sites - blur is never enough there) at
+exactly the size drawn, and tiles centred in them carry no stamp at all. Joins between
+zones are feathered per column so no seam shows. When an annotation is drawn on the full
+equirect frame, its pixels map straight to lat/lon (`lon = x/W*360-180`, `lat = 90 -
+y/H*180`); `scripts/boundary_measure.py` handles the harder case of lines drawn on a
+viewer *screenshot* (fits yaw/pitch/fov against the master skyline first). `--watermark`
+then stamps every tile and every preview
 band: the `SKYWORKSDOMAIN` ownership mark by default, and the region's own `stampText`
 (for example `BLURRED FOR PRIVACY`) inside regions that name one. Region lat/lon coordinates
 match the viewer's `?yaw=&pitch=` deep links, so you can name regions straight from the

@@ -68,6 +68,39 @@ def cell_latlon(face, row, col, face_size, tile_px):
     return lat, lon
 
 
+def stampbox_latlon(face, row, col, face_size, tile_px):
+    """Equirect (lat, lon) of the CENTRE of a tile's bottom-right stamp box (the nominal
+    210x30 corner region, inset INSET from the tile edges). Round 27 owner ruling
+    2026-12-09: the small drawn no-photo squares often touch only this corner of the
+    tiles just above them - the stamp must not paint marks over a no-photo zone."""
+    n = face_size // tile_px
+    off_x = (tile_px / 2.0 - INSET - 105.0) / face_size   # box centre right of tile centre
+    off_y = (tile_px / 2.0 - INSET - 15.0) / face_size    # box centre below tile centre
+    lx = -0.5 + (col + 0.5) / n + off_x
+    ly = 0.5 - (row + 0.5) / n - off_y
+    if face == 'f':
+        x, y, z = lx, ly, -0.5
+    elif face == 'b':
+        x, y, z = -lx, ly, 0.5
+    elif face == 'l':
+        x, y, z = -0.5, ly, -lx
+    elif face == 'r':
+        x, y, z = 0.5, ly, lx
+    elif face == 'u':
+        x, y, z = lx, 0.5, ly
+    elif face == 'd':
+        x, y, z = lx, -0.5, -ly
+    else:
+        raise ValueError('bad face %r' % face)
+    norm = math.sqrt(x * x + y * y + z * z)
+    if norm == 0.0:
+        return (0.0, 0.0)
+    x, y, z = x / norm, y / norm, z / norm
+    lat = math.degrees(math.asin(max(-1.0, min(1.0, y))))
+    lon = math.degrees(math.atan2(x, -z))
+    return lat, lon
+
+
 def blackout_hit(blackouts, lat, lon):
     """Centre-in-a-blackout test (round 26 owner ruling 2026-12-09)."""
     for q in blackouts or ():
@@ -172,6 +205,9 @@ def stamp_tiles(base_dir, regions, faces_order=None, default=DEFAULT_TEXT, black
                                        blackouts=blackouts)
             if text is None:
                 continue  # blackout tile: stays pure black, untouched
+            if blackouts and blackout_hit(blackouts, *stampbox_latlon(face, row, col,
+                                                                      face_size, tile_px)):
+                continue  # round 27: the tile's stamp corner is in a no-photo zone
             path = os.path.join(zdir, fname)
             img = Image.open(path)
             out = _stamp_image(img, text, layout_for(text, tile_px))
@@ -190,6 +226,9 @@ def stamp_tiles(base_dir, regions, faces_order=None, default=DEFAULT_TEXT, black
                                        blackouts=blackouts)
             if text is None:
                 continue
+            if blackouts and band >= 240 and blackout_hit(
+                    blackouts, *stampbox_latlon(face, 0, 0, band, band)):
+                continue  # round 27: the band's stamp corner is in a no-photo zone
             strip = prev.crop((0, idx * band, w_px, (idx + 1) * band))
             stamped = _stamp_image(strip, text, layout_for(text, band))
             prev.paste(stamped, (0, idx * band))
