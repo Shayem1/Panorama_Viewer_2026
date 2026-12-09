@@ -2,6 +2,8 @@
 .playwright-mcp/
 Further_instructions.md
 *.jpg
+.env
+.env.*
 /webroot/pano
 
 # vendored Hugin install (large, re-downloadable — see README)
