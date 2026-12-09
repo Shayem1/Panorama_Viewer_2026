@@ -162,3 +162,33 @@ Append an entry here whenever context is compressed: timestamp, block IDs (bN/mN
   GATES: shipped-spec witness re-cut to a vertex-exact pin (21 vertices + 2 exact boxes; witnessed red-first against the old ladder spec); TestStampboxBlackoutR27 red-first; suite 72/72.
   TREE: rebuilt from the TRUE master with NEW processed filename sunset-2165-processed-r27.jpg; 8187 files, 8190 tiles, 8187 stamped (3 stamp-corner skips). z5 measurements: all 6 blackout core windows 100% pure black; ground bands directly below each square 0% black mean luma 62.9-67.4 (teeth against oversized boxes); sharp witnesses f17_20 1074/5.65/2.81, r16_16 1073/7.03/3.69 (was 96x-blurred in round 26 - the blur-too-high fix, proven on the same tile), near-line sharp r25_16 (0.06deg above line) 969/3.50/1.86; blur witnesses l23_24 813/0.24/0.59, f22_16 808/0.47/0.54 (1.1deg below line), d16_16 818/0.69/0.33.
 
+
+== ROUND 29 (2026-12-10): tiler CULL pass + sha256 manifest - deep cells stop storing tiles above z3 ==
+OWNER RULING: "anything after the lowest quality tier is redundant for blurred regions - useless
+bandwidth + file counts." The site side now keeps the tree in a private Cloudflare R2 bucket served
+by a Pages Function (URLs unchanged); this repo provides the cull + manifest that make the bucket small.
+RULES IMPLEMENTED:
+- A cell is DEEP when all four corners (stamp.cell_latlon face rays at dx,dy in {0,1}) sit below the
+  privacy line at their own corner longitudes (publish_prep.boundary_lat_at). Deep cells keep tiles
+  for z <= keepLevel (3) and lose every tile above it - the served ancestor covers them: z5 deep ->
+  nearest kept z4/z3 rendition (blur blocks are already far below tile-px at those tiers; e2e gates
+  re-measured at the served tiers prove blur stays blur: ancestor d16 max 4.82 vs z3 sharp floor 8.63).
+- Straddling/sharp cells keep EVERY level (real photographic detail must never be culled).
+- cull.py matches zoom grids by FACE SIZE (entry size == tilePx * 2^z): meta carries an extra z0
+  levels entry - position-based mapping is an off-by-one (witnessed: first run culled 586 wrong tiles;
+  golden 2479 = z4 479 + z5 2000 caught it; planted bad-grid test now refuses loud instead of guessing).
+- Band-only specs (no boundaryByLon region): cull pass inert (skip + no manifest) - keeps the old CLI
+  wiring tests green without weakening them. Multiple boundary regions: refused (ambiguous).
+- pano.json gains a cull block {keepLevels, boundaryByLon}; manifests/<id>.json lists every kept tile
+  {key, bytes, sha256} sorted - it drives the site's R2 diff-sync (planSync) and the e2e/live byte gates.
+- tile_pano order: writer -> CULL -> stamp (stamps see the kept tree; stamp-skip rule unchanged) ->
+  manifest (hashes post-stamp bytes). --cull-keep-level (default 3), --no-cull to disable.
+MEASURED: real tree cull removed 2,479 (z4 479 + z5 2000), tree 5,705 tiles + trio = 5,708 files,
+manifest 5,705 objects (z4 1057 kept, z5 4144 kept). JS/Python cull parity pinned by goldens 479/2000
+(site tests/pano-tile-path.test.ts). Viewer suite 77/77 (cull gates 5 new: truth tables hand-computed,
+band-skip, bad-grid refusal, tree-removal exactness, manifest identity).
+LESSONS: grid n must come from the engine law (face = tilePx*2^z), never from list position; cull runs
+BEFORE stamp or manifest hashes lie about bytes that change; the site's privacy gates had to be
+re-pinned at the SERVED tier after culling (a z5 URL returning z3 bytes needs z3-scale thresholds -
+measured with margins in the site e2e comments).
+
