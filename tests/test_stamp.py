@@ -341,3 +341,62 @@ class TestLadderStampR26(unittest.TestCase):
             after = np.asarray(Image.open(os.path.join(z1, 'f0_0.jpg')).convert('RGB'))
             self.assertGreater(_bright_in_box(after), 20, 'neighbour tile lost its ownership mark')
 
+
+class TestStampboxBlackoutR27(unittest.TestCase):
+    """Owner ruling 2026-12-09 (round 27): the drawn no-photo squares are small and exact,
+    so they touch only the stamp corner of the tiles just above them. A mark painted over
+    a no-photo zone would still misrepresent it - a tile whose STAMP BOX centre falls in a
+    blackout rect is not stamped at all, even when the tile centre is ordinary ground."""
+
+    SPEC = {'regions': [{'latFrom': -90, 'latTo': 90, 'blurFactor': 8,
+                         'stampText': PRIVACY_TEXT, 'lonFrom': -180.0, 'lonTo': 180.0}],
+            'blackouts': [{'lonFrom': 35.0, 'lonTo': 40.0, 'latFrom': -40.0, 'latTo': -35.0}]}
+
+    def test_stampbox_latlon_geometry(self):
+        # The stamp box sits low-right inside its tile: its centre sits lower in latitude
+        # and further right in longitude than the tile centre (z5 f-face, lat ~ 0).
+        lat_c, lon_c = stamp.cell_latlon('f', 16, 16, 16384, 512)
+        lat_s, lon_s = stamp.stampbox_latlon('f', 16, 16, 16384, 512)
+        self.assertLess(lat_s, lat_c)
+        self.assertGreater(lon_s, lon_c)
+        self.assertLess(lat_c - lat_s, 2.2, 'stamp box drifts too far from its tile centre')
+
+    def test_stampbox_inside_blackout_is_skipped(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, 'spec.json')
+            with open(p, 'w', encoding='utf-8') as f:
+                json.dump(self.SPEC, f)
+            regions = pp.parse_spec(p)
+            blackouts = pp.parse_blackouts(p)
+
+            # z1 f-face cell (1,1): centre lat -26.6 lon +26.6 - ordinary privacy ground -
+            # but its 210x30 stamp box centre lands at lat ~ -37 lon ~ +38: INSIDE the
+            # blackout rect. The tile must not be stamped.
+            slat, slon = stamp.stampbox_latlon('f', 1, 1, 1024, 512)
+            self.assertTrue(any(q['latFrom'] <= slat <= q['latTo'] and
+                                q['lonFrom'] <= slon <= q['lonTo'] for q in blackouts))
+            clat, clon = stamp.cell_latlon('f', 1, 1, 1024, 512)
+            self.assertFalse(any(q['latFrom'] <= clat <= q['latTo'] and
+                                 q['lonFrom'] <= clon <= q['lonTo'] for q in blackouts))
+
+            base = os.path.join(td, 'pano')
+            z1 = os.path.join(base, 'tiles', 'z1')
+            os.makedirs(z1)
+            with open(os.path.join(base, 'pano.json'), 'w', encoding='utf-8') as f:
+                json.dump({'id': 'test', 'tilePx': 512,
+                           'levels': [{'size': 512, 'tileCount': 1}, {'size': 1024, 'tileCount': 2}],
+                           'faces': ['f', 'r', 'b', 'l', 'u', 'd']}, f)
+            names = ('f0_0.jpg', 'f0_1.jpg', 'f1_0.jpg', 'f1_1.jpg')
+            for n in names:
+                _dark_master(os.path.join(z1, n), 512, 512)
+            before = {n: open(os.path.join(z1, n), 'rb').read() for n in names}
+
+            count = stamp.stamp_tiles(base, regions, blackouts=blackouts)
+            self.assertEqual(count, 3, 'only the tile whose stamp corner hits the blackout is skipped')
+            self.assertEqual(open(os.path.join(z1, 'f1_1.jpg'), 'rb').read(), before['f1_1.jpg'],
+                             'a mark was painted over the blackout stamp corner')
+            for n in ('f0_0.jpg', 'f0_1.jpg', 'f1_0.jpg'):
+                self.assertNotEqual(open(os.path.join(z1, n), 'rb').read(), before[n])
+                after = np.asarray(Image.open(os.path.join(z1, n)).convert('RGB'))
+                self.assertGreater(_bright_in_box(after), 20, 'normal tile lost its mark')
+

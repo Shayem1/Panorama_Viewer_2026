@@ -1,0 +1,22 @@
+{
+  "source": "owner annotated master screenshot (round 27, 2026-12-09): the full equirect frame at 2000x1000, pen-red marks; pixels map straight to the contract (lon = x/2000*360-180, lat = 90 - y/1000*180)",
+  "confirmed_by_owner": [
+    "19 circle dots, left to right (below)",
+    "2 squares at exactly their drawn size (airfield no-photo zone, camp no-photo zone)",
+    "the dot at lon +129.24 was struck by the owner: its neighbours join directly",
+    "rejected marks were warm-toned scene content: sunlit roads (lon -19..-14), tan streaks (lon +118.8..+163), the high mark at lon -128.4/lat -8.3, noise at lon -27.4; plus the red lens-flare zone near the sun"
+  ],
+  "dots": [
+    [-179.64, -15.03], [-179.10, -16.56], [-174.24, -11.52],
+    [-138.60, -17.82], [-132.93, -17.64], [-127.17, -21.06],
+    [-120.33, -24.21], [-117.72, -25.83], [-100.62, -18.09],
+    [-92.16, -15.66], [-7.20, -17.28], [29.97, -32.58],
+    [93.78, -30.69], [114.03, -22.86], [145.71, -25.29],
+    [157.59, -27.54], [167.04, -20.79], [177.30, -19.26],
+    [178.83, -15.3]
+  ],
+  "squares": [
+    { "lonFrom": -139.5, "lonTo": -136.26, "latFrom": -1.08, "latTo": 0.0 },
+    { "lonFrom": -127.44, "lonTo": -121.86, "latFrom": -0.72, "latTo": 0.18 }
+  ]
+}
