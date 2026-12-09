@@ -1,14 +1,24 @@
-# generated tiler output — one folder per panorama, rebuilt from source images
-/webroot/pano
-
-# personal / local data — never commit
+# local-only / personal data — never commit
+.playwright-mcp/
+Further_instructions.md
 *.jpg
-.env
-.env.*
+/webroot/pano
 
 # vendored Hugin install (large, re-downloadable — see README)
 /vendor/hugin/
 
+# stale benchmark/research data kept locally only
+plan/.bench_old/
+research/*.log
+research/*.png
+research/dev/*.log
+research/dev/*.tsv
+research/dev/*.txt
+research/smoke_shots/
+research/probe_watch_tmp/
+
+# generated / downloaded
+manifests/
 __pycache__/
 *.pyc
 node_modules/
