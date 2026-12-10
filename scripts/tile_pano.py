@@ -97,11 +97,14 @@ def main(argv=None):
         blackouts = publish_prep.parse_blackouts(args.spec)
         stamped = stamp.stamp_tiles(pano_dir, regions, meta['faces'],
                                     blackouts=blackouts)
-    if cull_result is not None and cull_result['keepLevels'] is not None:
-        manifest_path = cull.write_manifest(
-            pano_dir, args.spec, args.cull_keep_level,
-            os.path.join(os.path.dirname(os.path.abspath(__file__)), '..',
-                         'manifests', meta['id'] + '.json'))
+    # Round 30 (2026-12-10): the manifest is written on EVERY run - cull or no-cull -
+    # because the site's R2 sync is manifest-driven; keepLevels reports the cull state
+    # honestly (null = tree shipped whole).
+    manifest_keep = cull_result['keepLevels'] if cull_result is not None else None
+    manifest_path = cull.write_manifest(
+        pano_dir, args.spec, manifest_keep,
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), '..',
+                     'manifests', meta['id'] + '.json'))
     n_files = 0
     root = os.path.join(args.out, meta['id'])
     for dirpath, _, files in os.walk(root):

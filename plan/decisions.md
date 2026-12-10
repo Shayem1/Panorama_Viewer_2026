@@ -192,3 +192,23 @@ BEFORE stamp or manifest hashes lie about bytes that change; the site's privacy 
 re-pinned at the SERVED tier after culling (a z5 URL returning z3 bytes needs z3-scale thresholds -
 measured with margins in the site e2e comments).
 
+
+== ROUND 30 (2026-12-10): full-tree ship - ancestor serving is dead ==
+OWNER REPORT (live site): blurred zone showed duplicated tiles at 3x zoom. Root cause: the
+round-29 design - cull.py deleted deep z4/z5 tiles and the site Function served the nearest
+kept ancestor on request. 16 z5 cells share one z3 ancestor, so the ancestor image painted
+once per quad cell: duplication. The tile BYTES were gated (manifest sha/bytes); the
+GEOMETRY was never gated. Lesson: a serving fallback must be proven in pixels, not in bytes.
+RULING (owner): restore the full tree. tile_pano runs --no-cull for the shipped site;
+manifest keepLevels null reports the whole-tree state honestly. The site Function now serves
+exact or 404 only. cull.py stays for file-count-bound static hosting; NEVER pair culling
+with ancestor serving.
+VIEWER CHANGES: tile_pano writes the manifest on EVERY run (the site's R2 sync is
+manifest-driven - a missing manifest silently starves it); write_manifest tolerates spec=None
+(boundary null). test_cull TestCliManifestWiring added red-first (witnessed: --no-cull run
+wrote no manifest; after the fix 80/80 viewer suite green).
+RE-TILE WITNESS: --no-cull run from sunset-2165-processed-r27.jpg: 8,184 tiles + trio = 8,187
+files, stamped 8,187, culled 0, manifest 8,184 objects. The site e2e privacy witnesses
+(round-27 z5 measurements: sharp f17_20 1074/5.65/2.81 etc., blur caps 1.2/1.0) passed
+UNCHANGED against the re-rendered tree - the pipeline is deterministic end to end.
+
