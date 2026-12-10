@@ -218,5 +218,75 @@ class TestManifest(unittest.TestCase):
                               for z in sorted(LEVELS)])
 
 
+class TestCliManifestWiring(unittest.TestCase):
+    """Round 30 (2026-12-10): the site's R2 sync is manifest-driven, so tile_pano must
+    write the manifest on EVERY run - cull or no-cull - and report the cull state honestly
+    (keepLevels null when the tree ships whole). With --no-cull the old wiring wrote no
+    manifest at all: the site sync would silently starve. (The ancestor-serving incident
+    retired culling for the shipped site; the full tree must still reach the bucket.)"""
+
+    REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+
+    def _cli(self, tmp, extra):
+        from tests.test_stamp import _dark_master
+        import tile_pano
+        master = os.path.join(tmp, 'm.jpg')
+        _dark_master(master)
+        spec = os.path.join(tmp, 'spec.json')
+        with open(spec, 'w', encoding='utf-8') as f:
+            json.dump({'regions': [{
+                'latFrom': -90.0, 'latTo': 90.0, 'blurFactor': 96,
+                'stampText': 'BLURRED FOR PRIVACY',
+                'boundaryByLon': [[-180.0, -30.0], [180.0, -30.0]],
+            }]}, f)
+        out = os.path.join(tmp, 'out')
+        tile_pano.main([master, '--id', 'manifestcli', '--out', out, '--engine', 'python',
+                        '--spec', spec] + extra)
+        return out
+
+    def _disk_tile_keys(self, out):
+        base = os.path.join(out, 'manifestcli')
+        keys = set()
+        for dirpath, _dd, files in os.walk(os.path.join(base, 'tiles')):
+            for f in files:
+                zdir = os.path.basename(dirpath)
+                keys.add('manifestcli/tiles/%s/%s' % (zdir, f))
+        return base, keys
+
+    def test_no_cull_run_writes_manifest_covering_the_whole_tree(self):
+        man_path = os.path.join(self.REPO, 'manifests', 'manifestcli.json')
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                out = self._cli(tmp, ['--no-cull'])
+                base, disk = self._disk_tile_keys(out)
+                self.assertTrue(os.path.exists(man_path),
+                                '--no-cull run wrote NO manifest - the site sync starves')
+                man = json.load(open(man_path, encoding='utf-8'))
+                self.assertIsNone(man['keepLevels'],
+                                  'unculled manifest must honestly carry keepLevels null')
+                self.assertEqual(sorted(o['key'] for o in man['objects']), sorted(disk),
+                                 'manifest key set != full tile tree on disk')
+                meta = json.load(open(os.path.join(base, 'pano.json'), encoding='utf-8'))
+                self.assertNotIn('cull', meta, '--no-cull run wrote a cull block into pano.json')
+        finally:
+            if os.path.exists(man_path):
+                os.remove(man_path)
+
+    def test_boundary_run_manifest_reports_the_cull(self):
+        man_path = os.path.join(self.REPO, 'manifests', 'manifestcli.json')
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                out = self._cli(tmp, [])  # default: cull on, keep 3
+                _base, disk = self._disk_tile_keys(out)
+                self.assertTrue(os.path.exists(man_path), 'cull run wrote no manifest')
+                man = json.load(open(man_path, encoding='utf-8'))
+                self.assertEqual(man['keepLevels'], 3)
+                self.assertEqual(sorted(o['key'] for o in man['objects']), sorted(disk),
+                                 'manifest key set != culled tile tree on disk')
+        finally:
+            if os.path.exists(man_path):
+                os.remove(man_path)
+
+
 if __name__ == '__main__':
     unittest.main()

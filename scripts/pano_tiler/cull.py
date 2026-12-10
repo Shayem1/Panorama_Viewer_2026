@@ -128,7 +128,7 @@ def cull_tree(base_dir, spec_path, keep_level):
 def write_manifest(base_dir, spec_path, keep_level, out_path):
     """Record the tile tree as it stands (run AFTER cull + stamp): every kept tile
     with bytes + sha256, keys sorted, covering tiles only."""
-    boundary = spec_boundary(spec_path)
+    boundary = spec_boundary(spec_path) if spec_path else None
     with open(os.path.join(base_dir, 'pano.json'), encoding='utf-8') as f:
         meta = json.load(f)
     pano_id = meta['id']
